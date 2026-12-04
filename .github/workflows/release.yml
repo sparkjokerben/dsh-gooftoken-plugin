@@ -56,9 +56,6 @@ jobs:
             npm publish --access public --registry=https://registry.npmjs.org/
           fi
 
-      - name: Pack release artifact
-        run: npm run pack:release
-
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,7 +66,6 @@ jobs:
             echo "Release $VERSION already exists."
           else
             gh release create "$VERSION" \
-              release/dsh-gooftoken-plugin.tgz \
               --verify-tag \
               --title "$VERSION" \
               --notes "Release $VERSION of dsh-gooftoken-plugin. Install with \`dsh plugin --profile web add @gooftoken/dsh-gooftoken-plugin\`."
