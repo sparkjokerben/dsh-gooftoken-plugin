@@ -1,8 +1,8 @@
 name: Release
 
-# Runs in the public mirror repository on a vX.Y.Z tag pushed by the monorepo
-# sync workflow. The package repository.url points here so npm trusted
-# publishing (OIDC) accepts the publish.
+# Runs in the public mirror repository on a vX.Y.Z tag pushed by the
+# monorepo sync workflow. The package's repository.url points at this
+# repository, so npm trusted publishing (OIDC) can accept the publish.
 on:
   push:
     tags:
@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
-  id-token: write
+  contents: write # GitHub Release
+  id-token: write # npm trusted publishing
 
 jobs:
   release:
