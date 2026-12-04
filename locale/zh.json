@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "GoofToken 账号与远控",
+    "description": "用 /gt login 通过 OIDC 登录 GoofToken 账号；/gt setup 自动签发或复用一把专用 GoofToken AI API Key，并让你选择要导入的模型和档位，随后配置 DSH 的模型 provider、默认模型与经 GoofToken 网关执行的网页搜索。/gt remote 保留原有的中继会话共享、宿主级 E2EE 与 WebUI 全量代理，供微信小程序远控；/gt status 查看账号、Key 来源、配置、隧道与配对状态。"
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "name": "@gooftoken/dsh-gooftoken-plugin",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness plugin: GoofToken OIDC account, one-click AI API key/model/search setup, and relay-based remote control.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "icon": "./assets/icon.svg",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "gooftoken",
+    "oidc",
+    "dsh-gooftoken-plugin",
+    "webui",
+    "e2ee"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sparkjokerben/dsh-gooftoken-plugin.git"
+  },
+  "homepage": "https://github.com/sparkjokerben/dsh-gooftoken-plugin#readme",
+  "engines": {
+    "node": ">=22.21.0",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/client.d.ts",
+      "require": "./lib/client.cjs",
+      "import": "./lib/client.cjs",
+      "default": "./lib/client.cjs"
+    },
+    "./crypto": "./src/crypto/index.ts",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon.svg",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout"
+      ],
+      "immediately": false
+    }
+  },
+  "files": [
+    "lib",
+    "src/crypto",
+    "locale",
+    "assets",
+    "cordis.patch.yml",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "prepare": "npm run build",
+    "pack:release": "node ./scripts/pack-release.mjs",
+    "test:dist": "node ./scripts/smoke-entry.mjs && node ./scripts/smoke-client-entry.mjs",
+    "typecheck": "tsc --noEmit --pretty false",
+    "test": "vitest",
+    "test:run": "vitest run"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.19.0",
+    "@noble/ciphers": "^2.4.0",
+    "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
+    "ws": "^8.21.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.0.0 <5.0.0",
+    "react": ">=18.0.0 <20.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/dsh-agent": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-agent-default-model": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-commands": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-credentials": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-session": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-settings": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-user-questions": "0.2.2-rc.5",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.0",
+    "@types/ws": "^8.18.0",
+    "react": "^19.3.1",
+    "tsdown": "^0.23.7",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.0"
+  }
+}
