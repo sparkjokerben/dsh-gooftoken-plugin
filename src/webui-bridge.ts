@@ -137,6 +137,7 @@ const BASE_SHIM_JS =
   "if(navigator.sendBeacon){var ob=navigator.sendBeacon.bind(navigator);navigator.sendBeacon=function(url,data){return ob(wrap(url),data)}}" +
   "})();"
 
+const COMPRESSIBLE_ASSET = /\.(?:js|mjs|css|svg|woff2?|ttf|otf)(?:$|\?)/i
 const SKIP_REQUEST_HEADERS = new Set([
   'host',
   'origin',
@@ -460,7 +461,13 @@ export function injectWebUiShim(html: string, sessionId?: string): string {
   const baseShim = `<script ${SHIM_MARKER}="base">${BASE_SHIM_JS}</script>`
   const e2eeShim = `<script ${SHIM_MARKER}="e2ee">${WEBUI_E2EE_SHIM_JS}</script>`
   const headScripts = `${themeShim}\n${baseShim}\n${e2eeShim}`
-  if (/<head\b[^>]*>/i.test(output)) {
+  // 垫片里的 base shim 需要读取 BFF 注入的 <base>；DSH 的 base 在 <head> 之后，
+  // 所以把垫片插到 base 之后而不是 <head> 之后，否则 querySelector 永远拿不到。
+  const baseTag = /<base\b[^>]*>/i.exec(output)
+  if (baseTag) {
+    const at = baseTag.index + baseTag[0].length
+    output = `${output.slice(0, at)}\n${headScripts}${output.slice(at)}`
+  } else if (/<head\b[^>]*>/i.test(output)) {
     output = output.replace(/<head\b[^>]*>/i, (match) => `${match}\n${headScripts}`)
   } else {
     output = `${headScripts}\n${output}`
@@ -616,6 +623,8 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     incoming: Record<string, string | string[]> | undefined,
     target: URL,
     cookie: string,
+    path: string,
+    encrypted: boolean,
   ): Record<string, string | string[]> {
     const headers: Record<string, string | string[]> = {}
     for (const [name, values] of Object.entries(incoming ?? {})) {
@@ -627,7 +636,9 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     headers.host = target.host
     headers.origin = target.origin
     headers.cookie = cookie
-    headers['accept-encoding'] = 'identity'
+    // 首屏 bundle 可达 12MB：静态资源放行 gzip，HTML/API 仍用 identity。
+    // E2EE 响应不能再压缩——shim 解密后会丢掉 content-encoding。
+    headers['accept-encoding'] = !encrypted && COMPRESSIBLE_ASSET.test(path) ? 'gzip' : 'identity'
     return headers
   }
 
@@ -730,7 +741,7 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
       abortHttp(streamId, `REMOTE_WEBUI_BAD_FRAME: ${messageOf(err)}`)
       return
     }
-    const headers = buildRequestHeaders(state.frame.headers, target, cookie)
+    const headers = buildRequestHeaders(state.frame.headers, target, cookie, String(state.frame.path ?? ''), state.enc)
     const method = typeof state.frame.method === 'string' ? state.frame.method.toUpperCase() : 'GET'
     let request: ClientRequest
     try {

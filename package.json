@@ -1,6 +1,6 @@
 {
   "name": "@gooftoken/dsh-gooftoken-plugin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "DeepSeek Harness plugin: GoofToken OIDC account, one-click AI API key/model/search setup, and relay-based remote control.",
   "license": "MIT",
   "type": "module",

@@ -71,6 +71,7 @@ interface BridgeHarness {
     wsCloseCode?: number
     wsUrl?: string
     requests: string[]
+    acceptEncodings: string[]
     shared: Set<string>
     all: string[]
   }
@@ -85,6 +86,7 @@ async function createHarness(overrides: Partial<WebUiBridgeDeps> = {}): Promise<
     wsCloseCode: undefined as number | undefined,
     wsUrl: undefined as string | undefined,
     requests: [] as string[],
+    acceptEncodings: [] as string[],
     shared: new Set(['shared-1']),
     all: ['shared-1', 'secret-1', 'secret-2'],
   }
@@ -93,6 +95,7 @@ async function createHarness(overrides: Partial<WebUiBridgeDeps> = {}): Promise<
     state.cookie = req.headers.cookie ?? ''
     state.method = req.method ?? ''
     state.requests.push(url.pathname + url.search)
+    state.acceptEncodings.push(String(req.headers['accept-encoding'] ?? ''))
     if (url.pathname === '/' && url.searchParams.get('token') === 't') {
       res.writeHead(303, {
         'set-cookie': 'dsh-auth-test=secret; Path=/; HttpOnly; Max-Age=60',
@@ -480,6 +483,34 @@ describe('webui bridge', () => {
       'xhr:/dsh/node-1/api/xhr',
       'ws:/dsh/node-1/api/ws',
     ])
+  })
+
+  it('requests gzip for static assets and identity for HTML', async () => {
+    const harness = await createHarness()
+    harness.bridge.handleText({
+      t: 'http.req',
+      streamId: 71,
+      method: 'GET',
+      path: '/assets/app.js',
+      query: '',
+      headers: { accept: ['*/*'] },
+      hasBody: false,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    harness.bridge.handleText({
+      t: 'http.req',
+      streamId: 72,
+      method: 'GET',
+      path: '/page',
+      query: '',
+      headers: { accept: ['text/html'] },
+      hasBody: false,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const assetAt = harness.state.requests.indexOf('/assets/app.js')
+    const htmlAt = harness.state.requests.indexOf('/page')
+    expect(harness.state.acceptEncodings[assetAt]).toBe('gzip')
+    expect(harness.state.acceptEncodings[htmlAt]).toBe('identity')
   })
 
   it('proxies HTTP requests with the owner cookie and injects HTML only', async () => {
