@@ -1,3 +1,7 @@
+## 1.1.1 (2026-12-10)
+
+This was a version bump only for dsh-gooftoken-plugin to align it with other projects, there were no code changes.
+
 ## 1.1.0 (2026-12-09)
 
 ### 🚀 Features
