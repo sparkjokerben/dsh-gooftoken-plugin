@@ -9,6 +9,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { fetchUserInfo } from './account.js'
+import { GOOFTOKEN_SEARCH_MODEL, GOOFTOKEN_SEARCH_PROVIDER } from './constants.js'
 import { autoShareTarget, type AutoShareSession } from './auto-share.js'
 import { registerGoofTokenCommand } from './commands.js'
 import type { RemoteCommandController, RemoteCommandResult, SetupPreviewResult } from './controller.js'
@@ -17,11 +18,12 @@ import { registerControlRoute } from './control-route.js'
 import { createCredentialStore, type AccountRecord, type CredentialStore, type DeviceIdentity, type Grant } from './credentials.js'
 import { generateDeviceKeys, systemRng, type Rng } from './crypto/index.js'
 import { createE2eeBridge, type E2eeBridge } from './e2ee-bridge.js'
+import { loadGrantState, type GrantState } from './grant-state.js'
 import { createOidcClient, type OidcClient, type OidcError, type OidcLogin } from './oidc.js'
 import { shouldOpenHostBrowser } from './login-ui.js'
 import { fetchGatewayModels } from './models.js'
 import { provisionAccount, ProvisionError } from './provision.js'
-import { applySetup, defaultModelSelection, selectionFromIds, SetupError, type ModelSelection, type SetupReport } from './setup.js'
+import { applySetup, defaultModelSelection, selectionFromIds, SetupError, type ModelSelection, type SetupReport, type SetupTargets } from './setup.js'
 import { registerPromptGate } from './prompt-gate.js'
 import { createNotifyBridge, type NotifyBridge } from './notify-bridge.js'
 import { createQuotaClient, createQuotaGatedSessionBridge, type SessionQuota } from './quota.js'
@@ -37,8 +39,6 @@ export type { Logger } from './config.js'
 
 export const name = 'dsh-gooftoken-plugin'
 export const inject = ['agents', 'sessions', 'credentials', 'commands']
-
-const GRANT_SKEW_MS = 60_000
 
 const requireFromHere = createRequire(import.meta.url)
 
@@ -111,6 +111,20 @@ function loginInstruction(login: OidcLogin, hasWebUi: boolean): string {
   return lines.join('\n')
 }
 
+/** 把 OIDC 错误码翻成用户能看懂的原因；未知错误保留原文。 */
+function loginFailureMessage(code: string, raw: string): string {
+  switch (code) {
+    case 'REMOTE_OIDC_TIMEOUT':
+      return '登录超时：短码已过期或网络中断，请重新登录。'
+    case 'REMOTE_OIDC_NETWORK':
+      return '网络异常，登录未能完成，请检查网络后重试。'
+    case 'REMOTE_OIDC_AUTHORIZATION_FAILED':
+      return '登录被拒绝，请重新登录并确认授权。'
+    default:
+      return `登录失败：${raw}`
+  }
+}
+
 export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   const cordisLogger = ctx.logger('dsh-gooftoken-plugin')
   const emit = (method: 'debug' | 'info' | 'warn' | 'error') => (...args: unknown[]) =>
@@ -163,6 +177,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   let notifyBridge: NotifyBridge | null = null
   let helloAck: HelloAckFrame | null = null
   let pendingLogin: OidcLogin | null = null
+  /** 最近一次登录失败原因；供 WebUI 弹层展示，重新发起或登录成功时清空。 */
+  let loginError: { code: string; message: string } | null = null
   let pendingAction: ResumeAction | null = null
   let pendingLoginAgent: Agent | undefined
   let loginStart: Promise<OidcLogin> | null = null
@@ -189,20 +205,15 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return identity.bundle.keyId
   }
 
-  async function validGrant(): Promise<Grant | null> {
-    const state = await store.load()
-    const grant = state.grant
-    if (!grant) return null
-    if (grant.expiresAt - Date.now() > GRANT_SKEW_MS) return grant
-    if (!grant.refreshToken) return null
-    try {
-      const refreshed = await oidc.refresh(grant)
-      if (refreshed) log.info('OIDC access token 已刷新')
-      return refreshed
-    } catch (err) {
-      log.warn(`刷新 OIDC access token 失败: ${messageOf(err)}`)
-      return null
-    }
+  async function validGrant(): Promise<GrantState> {
+    return loadGrantState({
+      store,
+      refresh: async (grant) => {
+        const refreshed = await oidc.refresh(grant)
+        if (refreshed) log.info('OIDC access token 已刷新')
+        return refreshed
+      },
+    })
   }
 
   async function refreshGrantForTunnel(): Promise<Grant | null> {
@@ -457,10 +468,16 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       tunnel.disconnect()
       return
     }
-    const grant = await validGrant()
-    if (!grant) {
+    const lookup = await validGrant()
+    if (lookup.kind === 'invalid') {
       tunnel.disconnect()
       return
+    }
+    // 网络错误时保持现有连接；离线时交给隧道自身的重连退避，避免每次同步都
+    // 清掉退避立刻重试。
+    if (lookup.kind === 'unreachable') {
+      log.debug(`刷新登录状态失败，保持当前隧道：${messageOf(lookup.error)}`)
+      if (tunnel.status !== 'online') return
     }
     if (tunnel.status === 'online') {
       if (announcePromise) {
@@ -488,8 +505,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   async function autoShareSession(sessionId: string): Promise<void> {
     if (disposed || loggingOut) return
     if (!sessionBridge || sessionBridge.isShared(sessionId)) return
-    const grant = await validGrant()
-    if (!grant) return
+    const lookup = await validGrant()
+    if (lookup.kind !== 'ok') return
     pendingAutoShare.add(sessionId)
     try {
       const result = await sessionBridge.toggle(sessionId, true)
@@ -543,12 +560,17 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   }
 
   function setupReportText(report: SetupReport): string {
-    const lines = [
-      `已配置 GoofToken provider「${report.providerId}」：${report.modelCount} 个模型。`,
-      report.searchConfigured ? '搜索服务：已切到 GoofToken 网关的 DeepSeek server-side search。' : '搜索服务：未配置（当前 DSH 缺少 web/web-search-deepseek 命名空间）。',
-      report.defaultModel ? `默认模型：${report.defaultModel}` : '默认模型：保持原选择。',
-    ]
-    if (report.fallback) lines.push('提示：没有可用的 Web UI，已按标准档位导入；可在 Web UI 的 /gt 菜单重新选择。')
+    const lines: string[] = []
+    if (!report.targets.models) lines.push('模型：本次未配置。')
+    else if (report.modelsConfigured) lines.push(`已配置 GoofToken provider「${report.providerId}」：${report.modelCount} 个模型。`)
+    else lines.push('模型：配置失败（见下方注意）。')
+    if (!report.targets.search) lines.push('网页搜索：本次未配置。')
+    else if (report.searchConfigured) lines.push(`网页搜索：已配置（${GOOFTOKEN_SEARCH_MODEL}，provider ${GOOFTOKEN_SEARCH_PROVIDER}）。`)
+    else lines.push('网页搜索：配置失败（见下方注意）。')
+    if (report.modelsConfigured) {
+      lines.push(report.defaultModel ? `默认模型：${report.defaultModel}` : '默认模型：保持原选择。')
+    }
+    if (report.modelsConfigured && report.fallback) lines.push('提示：没有可用的 Web UI，已按标准档位导入；可在 Web UI 的 /gt 菜单重新选择。')
     for (const note of report.notes) lines.push(`注意：${note}`)
     return lines.join('\n')
   }
@@ -584,8 +606,14 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   }
 
   async function loadAutoCatalog(): Promise<SetupCatalog> {
-    const grant = await validGrant()
-    if (!grant) throw new SetupError('SETUP_UNAVAILABLE', '需要先登录 GoofToken，请先执行 /gt login。')
+    const lookup = await validGrant()
+    if (lookup.kind === 'unreachable') {
+      throw new SetupError('SETUP_OFFLINE', '网络异常，暂时无法刷新登录状态，请稍后重试。')
+    }
+    if (lookup.kind === 'invalid') {
+      throw new SetupError('SETUP_UNAVAILABLE', '需要先登录 GoofToken，请先执行 /gt login。')
+    }
+    const grant = lookup.grant
     const provisioned = await provisionWithRetry(grant)
     log.info(`已获取 GoofToken AI API Key：${provisioned.apiKey.name}（${provisioned.apiKey.reused ? '复用' : '新建'}）`)
     let info: Awaited<ReturnType<typeof fetchUserInfo>> | undefined
@@ -624,13 +652,15 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
 
   async function applyCatalog(
     catalog: SetupCatalog,
-    selection: ModelSelection,
+    targets: SetupTargets,
     keepDefault: boolean,
+    selection?: ModelSelection,
   ): Promise<RemoteCommandResult> {
     const report = await applySetup(ctx, {
       gatewayBaseUrl: catalog.gatewayBaseUrl,
       key: catalog.key,
       models: catalog.models,
+      targets,
       selection,
       config: resolved,
       account: catalog.account,
@@ -667,35 +697,42 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 应用弹层里选中的调用 ID；重新拉取目录，防止用过期快照写配置。 */
+  /** 应用弹层选中的调用 ID；重新拉取目录，防止用过期快照写配置。 */
   async function setupApply(
     ids: readonly string[],
     apiKey?: string,
     keepDefault = false,
+    targets: SetupTargets = { models: true, search: true },
   ): Promise<RemoteCommandResult> {
     try {
       const catalog = apiKey === undefined ? await loadAutoCatalog() : await loadManualCatalog(apiKey)
-      const selection = selectionFromIds(catalog.models, ids, resolved)
-      if (!selection) return failure('模型目录已变化，请重新打开配置弹层选择。')
-      return await applyCatalog(catalog, selection, keepDefault)
+      let selection: ModelSelection | undefined
+      if (targets.models) {
+        selection = selectionFromIds(catalog.models, ids, resolved) ?? undefined
+        if (!selection) return failure('模型目录已变化，请重新打开配置弹层选择。')
+      }
+      return await applyCatalog(catalog, targets, keepDefault, selection)
     } catch (error) {
       return failure(setupFailureText(error, apiKey !== undefined))
     }
   }
 
   async function setupCommand(sessionId?: string, keepDefault = false): Promise<RemoteCommandResult> {
-    const grant = await validGrant()
-    if (!grant) {
+    const lookup = await validGrant()
+    if (lookup.kind === 'unreachable') {
+      return failure('网络异常，暂时无法刷新登录状态，请稍后重试。')
+    }
+    if (lookup.kind === 'invalid') {
       const login = await startLogin({ kind: 'setup', keepDefault }, agentFor(sessionId))
       return success(`需要先登录 GoofToken。\n${loginInstruction(login, hasWebUi)}`)
     }
-    // WebUI 在线时由弹层完成模型/档位交互，命令只负责把弹层叫起来。
+    // WebUI 在线时由弹层完成模型/搜索配置交互，命令只负责把弹层叫起来。
     if (sharedEvents?.publishEvent({ type: 'setup', sessionId: sessionId ?? '', keepDefault })) {
-      return success('已在 Web 界面打开配置弹层，请选择模型与档位。')
+      return success('已在 Web 界面打开配置弹层，请选择要配置的项（模型和/或网页搜索）。')
     }
     try {
       const catalog = await loadAutoCatalog()
-      return await applyCatalog(catalog, defaultModelSelection(catalog.models, resolved), keepDefault)
+      return await applyCatalog(catalog, { models: true, search: true }, keepDefault, defaultModelSelection(catalog.models, resolved))
     } catch (error) {
       return failure(setupFailureText(error, false))
     }
@@ -704,7 +741,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   async function manualSetupCommand(apiKey: string, _sessionId?: string, keepDefault = false): Promise<RemoteCommandResult> {
     try {
       const catalog = await loadManualCatalog(apiKey)
-      return await applyCatalog(catalog, defaultModelSelection(catalog.models, resolved), keepDefault)
+      return await applyCatalog(catalog, { models: true, search: true }, keepDefault, defaultModelSelection(catalog.models, resolved))
     } catch (error) {
       return failure(setupFailureText(error, true))
     }
@@ -743,60 +780,75 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     if (action === null) await askSetupAfterLogin(agent)
   }
 
+  /** 登录失败统一记录，供 `/gt status` 与 WebUI 弹层展示。 */
+  function recordLoginFailure(err: unknown): void {
+    const code = (err as Partial<OidcError> | undefined)?.code ?? 'REMOTE_OIDC_FAILED'
+    if (code === 'REMOTE_OIDC_CANCELLED') {
+      loginError = null
+      return
+    }
+    loginError = { code, message: loginFailureMessage(code, messageOf(err)) }
+    log.warn(loginError.message)
+  }
+
   async function startLogin(action: ResumeAction | null, agent?: Agent): Promise<OidcLogin> {
     if (disposed) throw new Error('dsh-gooftoken-plugin 已卸载')
+    loginError = null
     if (action) pendingAction = action
     if (agent) pendingLoginAgent = agent
     if (pendingLogin) return pendingLogin
     if (loginStart) return loginStart
 
-    const starting = oidc.start().then((login) => {
-      pendingLogin = login
-      // WebUI 由客户端的「打开授权页」用 window.open 打开；宿主只在本机 TTY
-      // 场景直接打开，避免无头环境弹不出浏览器。
-      if (shouldOpenHostBrowser(hasWebUi, Boolean(process.stdin.isTTY), process.env)) {
-        openExternalUrl(login.authorizationUrl)
-      }
-      const completion = login.wait().then(
-        async (grant) => {
-          pendingLogin = null
-          const resume = pendingAction
-          const loginAgent = pendingLoginAgent
-          pendingAction = null
-          pendingLoginAgent = undefined
-          log.info('OIDC 登录成功')
-          try {
-            const info = await fetchUserInfo(grant)
-            const current = await store.load()
-            await store.saveAccount({
-              ...current.account,
-              email: info.email ?? current.account?.email,
-              name: info.name ?? info.preferredUsername ?? current.account?.name,
-            })
-          } catch (err) {
-            log.debug(`读取 GoofToken 账号信息失败：${messageOf(err)}`)
-          }
-          try {
-            await resumeAction(resume, loginAgent)
-          } catch (err) {
-            log.warn(`登录后恢复远控失败：${messageOf(err)}`)
-          }
-          return grant
-        },
-        (err: unknown) => {
-          pendingLogin = null
-          pendingAction = null
-          pendingLoginAgent = undefined
-          const code = (err as Partial<OidcError> | undefined)?.code
-          if (code !== 'REMOTE_OIDC_CANCELLED' && code !== 'REMOTE_OIDC_TIMEOUT') {
-            log.warn(`OIDC 登录失败: ${messageOf(err)}`)
-          }
-          throw err
-        },
-      )
-      void completion.catch(() => undefined)
-      return login
-    })
+    const starting = oidc.start()
+      .catch((err: unknown) => {
+        recordLoginFailure(err)
+        throw err
+      })
+      .then((login) => {
+        pendingLogin = login
+        // WebUI 由客户端的「打开授权页」用 window.open 打开；宿主只在本机 TTY
+        // 场景直接打开，避免无头环境弹不出浏览器。
+        if (shouldOpenHostBrowser(hasWebUi, Boolean(process.stdin.isTTY), process.env)) {
+          openExternalUrl(login.authorizationUrl)
+        }
+        const completion = login.wait().then(
+          async (grant) => {
+            pendingLogin = null
+            const resume = pendingAction
+            const loginAgent = pendingLoginAgent
+            pendingAction = null
+            pendingLoginAgent = undefined
+            loginError = null
+            log.info('OIDC 登录成功')
+            try {
+              const info = await fetchUserInfo(grant)
+              const current = await store.load()
+              await store.saveAccount({
+                ...current.account,
+                email: info.email ?? current.account?.email,
+                name: info.name ?? info.preferredUsername ?? current.account?.name,
+              })
+            } catch (err) {
+              log.debug(`读取 GoofToken 账号信息失败：${messageOf(err)}`)
+            }
+            try {
+              await resumeAction(resume, loginAgent)
+            } catch (err) {
+              log.warn(`登录后恢复远控失败：${messageOf(err)}`)
+            }
+            return grant
+          },
+          (err: unknown) => {
+            pendingLogin = null
+            pendingAction = null
+            pendingLoginAgent = undefined
+            recordLoginFailure(err)
+            throw err
+          },
+        )
+        void completion.catch(() => undefined)
+        return login
+      })
     loginStart = starting.finally(() => {
       loginStart = null
     })
@@ -812,8 +864,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       await syncTunnel()
       return result.ok ? success('已关闭当前会话的远控。') : failure(`关闭会话远控失败：${result.error ?? 'unknown error'}`)
     }
-    const grant = await validGrant()
-    if (!grant) {
+    const lookup = await validGrant()
+    if (lookup.kind === 'unreachable') {
+      return failure('网络异常，暂时无法确认登录状态，请稍后重试。')
+    }
+    if (lookup.kind === 'invalid') {
       const login = await startLogin({ kind: 'session', sessionId }, agentFor(sessionId))
       return success(loginInstruction(login, hasWebUi))
     }
@@ -851,6 +906,10 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     const account = state.account
     return {
       loggedIn: Boolean(state.grant),
+      loginPending: pendingLogin !== null,
+      loginExpiresAt: pendingLogin?.expiresAt ?? 0,
+      loginError: loginError?.message ?? '',
+      loginErrorCode: loginError?.code ?? '',
       email: account?.email ?? '',
       name: account?.name ?? '',
       tierCode: account?.tierCode ?? '',
@@ -861,7 +920,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       gatewayBaseUrl: account?.gatewayBaseUrl ?? '',
       providerId: account?.providerId ?? '',
       model: account?.model ?? '',
-      searchModel: account?.searchModel ?? '',
+      searchConfigured: account?.searchConfigured === true,
       configured: Boolean(account?.configuredAt),
       configuredAt: account?.configuredAt ?? 0,
     }
@@ -889,10 +948,10 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
         `登录：已登录${who ? `（${who}）` : ''}（节点 ${state.grant.nodeId}，令牌${expired ? '已过期' : `至 ${formatExpiry(state.grant.expiresAt)}`}）`,
       )
     } else {
-      lines.push('登录：未登录（执行 /gt login 或 /gt setup）')
+      lines.push(`登录：未登录${loginError ? `（上次登录失败：${loginError.message}）` : ''}（执行 /gt login 或 /gt setup）`)
     }
     if (state.account?.configuredAt) {
-      lines.push(`一键配置：${state.account.providerId ?? 'gooftoken'} / 默认模型 ${state.account.model || '未设置'} / 搜索 ${state.account.searchModel ? '已配置' : '未配置'}`)
+      lines.push(`一键配置：${state.account.providerId ?? 'gooftoken'} / 默认模型 ${state.account.model || '未设置'} / 搜索 ${state.account.searchConfigured ? '已配置' : '未配置'}`)
     } else {
       lines.push('一键配置：未配置（执行 /gt setup）')
     }
@@ -947,6 +1006,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     const state = await store.load()
     pendingLogin?.cancel('logout')
     pendingLogin = null
+    loginError = null
     pendingAction = null
     pendingLoginAgent = undefined
     if (state.grant) await oidc.revoke(state.grant)

@@ -1,4 +1,6 @@
 /** Controller contract shared by Host commands and the control route. */
+import type { SetupTargets } from './setup.js'
+
 export interface RemoteCommandResult {
   kind: 'success' | 'error'
   text: string
@@ -35,7 +37,7 @@ export interface RemoteCommandController {
   /** 读取模型目录供弹层展示；不写配置。 */
   setupPreview(apiKey?: string): Promise<SetupPreviewResult>
   /** 应用弹层选中的调用 ID。 */
-  setupApply(ids: readonly string[], apiKey?: string, keepDefault?: boolean): Promise<RemoteCommandResult>
+  setupApply(ids: readonly string[], apiKey?: string, keepDefault?: boolean, targets?: SetupTargets): Promise<RemoteCommandResult>
   /** Apply a user-supplied AI API key through the same model selection flow. */
   manualSetup(apiKey: string, sessionId?: string, keepDefault?: boolean): Promise<RemoteCommandResult>
   logout(): Promise<RemoteCommandResult>

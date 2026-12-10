@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { AccountRecord, CredentialStore, PersistedState } from './credentials'
 import type { GatewayModel } from './models'
-import { applySetup, defaultModelSelection, modelInput, modelReasoningEfforts, selectionFromIds, SetupError } from './setup'
+import { applySetup, defaultModelSelection, modelInput, modelReasoningEfforts, selectionFromIds } from './setup'
 import { TEST_CONFIG } from './test-config'
 
 const LOG = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined }
@@ -30,8 +30,8 @@ function ctxWith(services: Record<string, unknown>): Context {
   } as unknown as Context
 }
 
-function storeWith(): CredentialStore & { saved?: AccountRecord } {
-  const state: PersistedState = { pins: {} }
+function storeWith(account?: AccountRecord): CredentialStore & { saved?: AccountRecord } {
+  const state: PersistedState = { pins: {}, account: account ? structuredClone(account) : undefined }
   const store = {
     saved: undefined as AccountRecord | undefined,
     async load() {
@@ -73,7 +73,6 @@ describe('model selection', () => {
     const selection = defaultModelSelection(MODELS, TEST_CONFIG)
     expect(selection.ids.sort()).toEqual(['claude-sonnet-standard', 'deepseek-v4-pro-standard'])
     expect(selection.defaultModel).toBe('deepseek-v4-pro-standard')
-    expect(selection.searchModel).toBe('deepseek-v4-pro-standard')
     expect(selection.fallback).toBe(true)
   })
 
@@ -91,7 +90,7 @@ describe('model selection', () => {
 })
 
 describe('applySetup', () => {
-  function harness(options: { conflictOnce?: boolean } = {}) {
+  function harness(options: { conflictOnce?: boolean; failNs?: string; account?: AccountRecord } = {}) {
     const mutations: Array<{ ns: string; ops: readonly any[] }> = []
     let conflict = options.conflictOnce === true
     const settings = {
@@ -105,40 +104,49 @@ describe('applySetup', () => {
           conflict = false
           throw Object.assign(new Error('conflict'), { code: 'SETTINGS_CONFLICT' })
         }
+        if (ns === options.failNs) throw new Error(`${ns} failed`)
         mutations.push({ ns, ops })
       }),
     }
     const credentials = { set: vi.fn(async () => undefined), describe: vi.fn(async () => ({ configured: true })) }
     const defaultModel = { saveSelection: vi.fn(async () => undefined) }
     const llm = { listProviders: vi.fn(() => [{ id: 'gooftoken' }]) }
-    const store = storeWith()
+    const store = storeWith(options.account)
     const ctx = ctxWith({ settings, credentials, agentDefaultModel: defaultModel, llm })
     return { ctx, settings, credentials, defaultModel, llm, store, mutations }
   }
 
   const input = {
-    gatewayBaseUrl: 'https://code.gooftoken.cn',
+    gatewayBaseUrl: 'https://code.gooftoken.cloud',
     key: 'sk-test',
     models: MODELS,
+    targets: { models: true, search: true },
     selection: {
       ids: ['deepseek-v4-pro-standard', 'claude-sonnet-standard'],
       defaultModel: 'deepseek-v4-pro-standard',
-      searchModel: 'deepseek-v4-pro-standard',
       fallback: false,
     },
     config: TEST_CONFIG,
     account: { keySource: 'auto' } as AccountRecord,
   }
 
+  const searchOps = [
+    { op: 'set', path: ['baseURL'], value: 'https://code.gooftoken.cloud/v1' },
+    { op: 'set', path: ['apiKeyEnv'], value: 'GOOFTOKEN_API_KEY' },
+    { op: 'set', path: ['model'], value: 'gt-search' },
+  ]
+
   it('writes only the selected ids, the search provider and the default model', async () => {
     const harnessed = harness()
     const report = await applySetup(harnessed.ctx, { ...input, store: harnessed.store }, LOG)
+    expect(report.modelsConfigured).toBe(true)
     expect(report.modelCount).toBe(2)
     expect(report.searchConfigured).toBe(true)
+    expect(report.defaultModel).toBe('deepseek-v4-pro-standard')
     expect(harnessed.credentials.set).toHaveBeenCalledWith('GOOFTOKEN_API_KEY', 'sk-test')
     const provider = harnessed.mutations.find(entry => entry.ns === 'llm-pi-ai')?.ops[0]?.value as any
     expect(provider.apiKeyEnv).toBe('GOOFTOKEN_API_KEY')
-    expect(provider.baseURL).toBe('https://code.gooftoken.cn')
+    expect(provider.baseURL).toBe('https://code.gooftoken.cloud')
     expect(provider.models.map((model: any) => model.id)).toEqual(['deepseek-v4-pro-standard', 'claude-sonnet-standard'])
     expect(provider.models[0]).toMatchObject({
       input: ['text'],
@@ -151,15 +159,12 @@ describe('applySetup', () => {
     expect(harnessed.mutations.find(entry => entry.ns === 'web')?.ops[0]).toMatchObject({
       op: 'set', path: ['searchProvider'], value: 'deepseek-official',
     })
-    expect(harnessed.mutations.find(entry => entry.ns === 'web-search-deepseek')?.ops).toEqual([
-      { op: 'set', path: ['baseURL'], value: 'https://code.gooftoken.cn/v1' },
-      { op: 'set', path: ['apiKeyEnv'], value: 'GOOFTOKEN_API_KEY' },
-      { op: 'set', path: ['model'], value: 'deepseek-v4-pro-standard' },
-    ])
+    expect(harnessed.mutations.find(entry => entry.ns === 'web-search-deepseek')?.ops).toEqual(searchOps)
     expect(harnessed.defaultModel.saveSelection).toHaveBeenCalledWith({
       provider: 'gooftoken', model: 'deepseek-v4-pro-standard',
     })
     expect(harnessed.store.saved?.model).toBe('deepseek-v4-pro-standard')
+    expect(harnessed.store.saved?.searchConfigured).toBe(true)
   })
 
   it('retries one settings conflict', async () => {
@@ -168,7 +173,80 @@ describe('applySetup', () => {
     expect(harnessed.settings.mutate).toHaveBeenCalledTimes(4)
   })
 
+  it('configures search only without touching the model provider', async () => {
+    const harnessed = harness({ account: { model: 'old-model', providerId: 'gooftoken', searchConfigured: false } })
+    const report = await applySetup(harnessed.ctx, {
+      ...input,
+      targets: { models: false, search: true },
+      selection: undefined,
+      store: harnessed.store,
+    }, LOG)
+    expect(report.modelsConfigured).toBe(false)
+    expect(report.modelCount).toBe(0)
+    expect(report.defaultModel).toBeUndefined()
+    expect(report.searchConfigured).toBe(true)
+    expect(harnessed.mutations.some(entry => entry.ns === 'llm-pi-ai')).toBe(false)
+    expect(harnessed.llm.listProviders).not.toHaveBeenCalled()
+    expect(harnessed.defaultModel.saveSelection).not.toHaveBeenCalled()
+    expect(harnessed.credentials.set).toHaveBeenCalledWith('GOOFTOKEN_API_KEY', 'sk-test')
+    expect(harnessed.mutations.find(entry => entry.ns === 'web-search-deepseek')?.ops).toEqual(searchOps)
+    expect(harnessed.mutations.find(entry => entry.ns === 'web')?.ops[0]).toMatchObject({
+      op: 'set', path: ['searchProvider'], value: 'deepseek-official',
+    })
+    expect(harnessed.store.saved?.model).toBe('old-model')
+    expect(harnessed.store.saved?.searchConfigured).toBe(true)
+  })
+
+  it('configures models only without touching search settings', async () => {
+    const harnessed = harness({ account: { searchConfigured: true } })
+    const report = await applySetup(harnessed.ctx, {
+      ...input,
+      targets: { models: true, search: false },
+      store: harnessed.store,
+    }, LOG)
+    expect(report.modelsConfigured).toBe(true)
+    expect(report.searchConfigured).toBe(false)
+    expect(harnessed.mutations.some(entry => entry.ns === 'web' || entry.ns === 'web-search-deepseek')).toBe(false)
+    expect(harnessed.store.saved?.searchConfigured).toBe(true)
+    expect(harnessed.store.saved?.model).toBe('deepseek-v4-pro-standard')
+  })
+
+  it('keeps the model provider when search writes fail', async () => {
+    const harnessed = harness({ failNs: 'web' })
+    const report = await applySetup(harnessed.ctx, { ...input, store: harnessed.store }, LOG)
+    expect(report.modelsConfigured).toBe(true)
+    expect(report.modelCount).toBe(2)
+    expect(report.searchConfigured).toBe(false)
+    expect(harnessed.mutations.some(entry => entry.ns === 'llm-pi-ai')).toBe(true)
+    expect(report.notes.some(note => note.includes('搜索配置未写入'))).toBe(true)
+    expect(harnessed.store.saved?.searchConfigured).toBe(false)
+  })
+
+  it('keeps the search config when the model provider write fails', async () => {
+    const harnessed = harness({ failNs: 'llm-pi-ai' })
+    const report = await applySetup(harnessed.ctx, { ...input, store: harnessed.store }, LOG)
+    expect(report.modelsConfigured).toBe(false)
+    expect(report.modelCount).toBe(0)
+    expect(report.searchConfigured).toBe(true)
+    expect(report.notes.some(note => note.includes('模型配置未写入'))).toBe(true)
+    expect(harnessed.mutations.find(entry => entry.ns === 'web-search-deepseek')?.ops).toEqual(searchOps)
+    expect(harnessed.mutations.find(entry => entry.ns === 'web')?.ops[0]).toMatchObject({
+      op: 'set', path: ['searchProvider'], value: 'deepseek-official',
+    })
+    expect(harnessed.defaultModel.saveSelection).not.toHaveBeenCalled()
+  })
+
+  it('rejects when neither target is selected', async () => {
+    await expect(applySetup(ctxWith({}), {
+      ...input,
+      targets: { models: false, search: false },
+      store: storeWith(),
+    }, LOG)).rejects.toMatchObject({ code: 'SETUP_NOTHING_SELECTED' })
+  })
+
   it('fails before writing when the settings service is missing', async () => {
-    await expect(applySetup(ctxWith({}), { ...input, store: storeWith() }, LOG)).rejects.toBeInstanceOf(SetupError)
+    await expect(applySetup(ctxWith({}), { ...input, store: storeWith() }, LOG)).rejects.toMatchObject({
+      code: 'SETUP_UNAVAILABLE',
+    })
   })
 })

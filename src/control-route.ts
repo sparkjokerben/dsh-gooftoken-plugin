@@ -408,15 +408,22 @@ async function handleRequest(
       const ids = Array.isArray(body.ids)
         ? body.ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map(id => id.trim())
         : []
-      if (ids.length === 0) {
-        writeJson(res, 400, errorPayload('REMOTE_CONTROL_BAD_REQUEST', 'account.setup.apply requires ids'))
+      // 缺省都配置，兼容旧客户端。
+      const models = body.models !== false
+      const search = body.search !== false
+      if (!models && !search) {
+        writeJson(res, 400, errorPayload('REMOTE_CONTROL_BAD_REQUEST', 'account.setup.apply requires at least one target'))
+        return
+      }
+      if (models && ids.length === 0) {
+        writeJson(res, 400, errorPayload('REMOTE_CONTROL_BAD_REQUEST', 'account.setup.apply requires ids when models is true'))
         return
       }
       const apiKey = typeof body.apiKey === 'string' && body.apiKey.trim() ? body.apiKey.trim() : undefined
       const keepDefault = body.keepDefault === true
       const controller = requireController(deps, res)
       if (!controller) return
-      const result = await controller.setupApply(ids, apiKey, keepDefault)
+      const result = await controller.setupApply(ids, apiKey, keepDefault, { models, search })
       writeCommandResult(res, result)
       if (result.kind === 'success') deps.onChanged?.()
       return

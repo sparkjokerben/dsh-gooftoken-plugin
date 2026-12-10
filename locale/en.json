@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "GoofToken account and remote control",
-    "description": "Sign in to a GoofToken account with /gt login, then run /gt setup to issue or reuse a dedicated GoofToken AI API key, choose the models and quality grades to import, and configure the DSH model provider, default model, and web search through the GoofToken gateway. /gt remote keeps the existing relay-based session sharing, host-level E2EE, and full WebUI proxy for WeChat Mini Programs; /gt status shows the account, key source, configuration, tunnel, and pairing state."
+    "description": "Sign in to a GoofToken account with /gt login, then run /gt setup to issue or reuse a dedicated GoofToken AI API key and choose whether to configure models and/or web search (web search always uses gt-search), writing the DSH model provider, default model, and GoofToken-gateway web search. The two targets are independent. /gt remote keeps the existing relay-based session sharing, host-level E2EE, and full WebUI proxy for WeChat Mini Programs; /gt status shows the account, key source, configuration, tunnel, and pairing state."
   }
 }

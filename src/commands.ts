@@ -32,7 +32,7 @@ const USAGE = [
   '用法：',
   '/gt                          打开 GoofToken 菜单（登录、一键配置、远控）',
   '/gt login                    登录 GoofToken（设备授权，浏览器确认代码）',
-  '/gt setup [keep-default]     一键配置 AI API Key、模型与搜索（Web UI 弹层选择模型/档位）',
+  '/gt setup [keep-default]     签发/复用 AI API Key，并选择配置模型和/或网页搜索',
   '/gt logout                   吊销令牌并清理本机凭据',
   '/gt status                   查看账号、配置、隧道与远控状态',
   '/gt remote on|off|status     开启/关闭当前会话远控，或查看状态',
@@ -112,7 +112,7 @@ export function registerGoofTokenCommand(
 
   return commands.register({
     name: GOOFTOKEN_COMMAND,
-    description: 'GoofToken：登录、一键配置 AI API Key/模型/搜索与远控',
+    description: 'GoofToken：登录、一键配置 AI API Key/模型/网页搜索与远控',
     input: { hint: 'login | setup | logout | status | remote' },
     async handler(invocation) {
       const { command, rest } = parse(invocation.rawInput)

@@ -140,12 +140,3 @@ export function pickDefaultModel(models: readonly GatewayModel[], selectedIds: r
   const candidates = models.filter(model => selected.has(model.id))
   return [...candidates].sort((a, b) => modelScore(b) - modelScore(a) || a.id.localeCompare(b.id))[0]?.id
 }
-
-/** Pick the search model from the user's selected ids. */
-export function pickSearchModel(models: readonly GatewayModel[], selectedIds: readonly string[], preferred = ''): string | undefined {
-  if (preferred) {
-    const selected = new Set(selectedIds)
-    if (selected.has(preferred)) return preferred
-  }
-  return pickDefaultModel(models, selectedIds, '')
-}

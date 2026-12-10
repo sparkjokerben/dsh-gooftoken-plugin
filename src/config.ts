@@ -31,7 +31,6 @@ export interface Config {
   webuiE2ee: boolean
   modelProtocol: ModelProtocol
   defaultModel?: string
-  searchModel?: string
 }
 
 /** Schemastery configuration; field names match {@link Config}. */
@@ -47,7 +46,6 @@ export const Config = z.object({
   webuiE2ee: z.boolean().default(true),
   modelProtocol: z.union(['anthropic-messages', 'openai-completions'] as const).default('anthropic-messages'),
   defaultModel: z.string().default(''),
-  searchModel: z.string().default(''),
 })
 
 /** Defaults used by callers that pass no configuration object. */
@@ -63,7 +61,6 @@ export const DEFAULT_CONFIG: Config = {
   webuiE2ee: true,
   modelProtocol: 'anthropic-messages',
   defaultModel: '',
-  searchModel: '',
 }
 
 export interface ResolvedConfig {
@@ -77,7 +74,6 @@ export interface ResolvedConfig {
   webuiE2ee: boolean
   modelProtocol: ModelProtocol
   defaultModel: string
-  searchModel: string
 }
 
 /** Optional internal overrides used by tests and internal callers. */
@@ -194,7 +190,6 @@ export function resolveConfig(
     webuiE2ee: config.webuiE2ee !== false,
     modelProtocol: config.modelProtocol === 'openai-completions' ? 'openai-completions' : 'anthropic-messages',
     defaultModel: nonEmpty(config.defaultModel) ?? '',
-    searchModel: nonEmpty(config.searchModel) ?? '',
   }
 }
 

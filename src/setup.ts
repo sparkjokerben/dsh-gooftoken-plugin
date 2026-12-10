@@ -6,12 +6,12 @@ import {
   GOOFTOKEN_CREDENTIAL_REF,
   GOOFTOKEN_PROVIDER_ID,
   GOOFTOKEN_PROVIDER_NAME,
+  GOOFTOKEN_SEARCH_MODEL,
   GOOFTOKEN_SEARCH_PROVIDER,
 } from './constants.js'
 import {
   groupModels,
   pickDefaultModel,
-  pickSearchModel,
   type GatewayModel,
   type ModelGroup,
 } from './models.js'
@@ -20,13 +20,20 @@ import type { AccountRecord, CredentialStore } from './credentials.js'
 export interface ModelSelection {
   ids: string[]
   defaultModel: string
-  searchModel: string
   /** True when no interactive answerer was available and a default set was chosen. */
   fallback: boolean
 }
 
+/** 本次要写入的目标；两项独立，可只选其一。 */
+export interface SetupTargets {
+  models: boolean
+  search: boolean
+}
+
 export interface SetupReport {
   providerId: string
+  targets: SetupTargets
+  modelsConfigured: boolean
   modelCount: number
   defaultModel?: string
   searchConfigured: boolean
@@ -37,7 +44,9 @@ export interface SetupReport {
 export type SetupErrorCode =
   | 'SETUP_CANCELLED'
   | 'SETUP_NO_MODELS'
+  | 'SETUP_NOTHING_SELECTED'
   | 'SETUP_UNAVAILABLE'
+  | 'SETUP_OFFLINE'
   | 'SETUP_NAMESPACE_MISSING'
   | 'SETUP_CONFLICT'
   | 'SETUP_FAILED'
@@ -104,8 +113,7 @@ export function defaultModelSelection(models: readonly GatewayModel[], config: R
     return id ? [id] : []
   })
   const defaultModel = pickDefaultModel(models, ids, config.defaultModel) ?? ids[0] ?? ''
-  const searchModel = pickSearchModel(models, ids, config.searchModel) ?? defaultModel
-  return { ids, defaultModel, searchModel, fallback: true }
+  return { ids, defaultModel, fallback: true }
 }
 
 /** 按客户端提交的调用 ID 构造选择；有未知 ID 时返回 null。 */
@@ -120,8 +128,7 @@ export function selectionFromIds(
   if ([...wanted].some(id => !available.has(id))) return null
   const chosen = models.filter(model => wanted.has(model.id)).map(model => model.id)
   const defaultModel = pickDefaultModel(models, chosen, config.defaultModel) ?? chosen[0]!
-  const searchModel = pickSearchModel(models, chosen, config.searchModel) ?? defaultModel
-  return { ids: chosen, defaultModel, searchModel, fallback: false }
+  return { ids: chosen, defaultModel, fallback: false }
 }
 
 function modelName(model: GatewayModel): string {
@@ -228,93 +235,131 @@ export interface ApplySetupInput {
   gatewayBaseUrl: string
   key: string
   models: readonly GatewayModel[]
-  selection: ModelSelection
+  targets: SetupTargets
+  /** 只在配置模型时需要；仅配置搜索时可为空。 */
+  selection?: ModelSelection
   config: ResolvedConfig
   account: AccountRecord
   store: CredentialStore
   keepDefault?: boolean
 }
 
-/** Write the selected models and search configuration into the DSH profile. */
+/** 写入所选目标（模型和/或搜索）；两项彼此独立，单项失败不阻断另一项。 */
 export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logger): Promise<SetupReport> {
+  if (!input.targets.models && !input.targets.search) {
+    throw new SetupError('SETUP_NOTHING_SELECTED', '至少选择一项配置（模型或网页搜索）。')
+  }
+  if (input.targets.models && (!input.selection || input.selection.ids.length === 0)) {
+    throw new SetupError('SETUP_NO_MODELS', '没有匹配到可写入的模型 ID。')
+  }
   const settings = serviceOf<SettingsLike>(ctx, 'settings')
   if (!settings) throw new SetupError('SETUP_UNAVAILABLE', '当前 DSH 没有 settings 服务，无法写入模型与搜索配置。')
   const credentials = serviceOf<CredentialsLike>(ctx, 'credentials')
   if (!credentials) throw new SetupError('SETUP_UNAVAILABLE', '当前 DSH 没有 credentials 服务，无法保存 AI API Key。')
 
-  const selected = new Set(input.selection.ids)
-  const chosen = input.models.filter(model => selected.has(model.id))
-  if (chosen.length === 0) throw new SetupError('SETUP_NO_MODELS', '没有匹配到可写入的模型 ID。')
+  const selected = new Set(input.selection?.ids ?? [])
+  const chosen = input.targets.models ? input.models.filter(model => selected.has(model.id)) : []
+  if (input.targets.models && chosen.length === 0) {
+    throw new SetupError('SETUP_NO_MODELS', '没有匹配到可写入的模型 ID。')
+  }
 
   await credentials.set(GOOFTOKEN_CREDENTIAL_REF, input.key)
 
-  const provider = {
-    displayName: GOOFTOKEN_PROVIDER_NAME,
-    api: input.config.modelProtocol,
-    baseURL: protocolBase(input.gatewayBaseUrl, input.config.modelProtocol),
-    apiKeyEnv: GOOFTOKEN_CREDENTIAL_REF,
-    models: chosen.map((model) => {
-      const profile: Record<string, unknown> = { id: model.id, name: modelName(model) }
-      const modality = modelInput(model)
-      if (modality) profile.input = modality
-      const reasoningEfforts = modelReasoningEfforts(model)
-      if (reasoningEfforts !== undefined) profile.reasoningEfforts = reasoningEfforts
-      return profile
-    }),
-  }
-  await writeSettings(settings, 'llm-pi-ai', [
-    { op: 'set', path: ['providers', GOOFTOKEN_PROVIDER_ID], value: provider },
-  ])
-
   const notes: string[] = []
+  let modelsConfigured = false
+  let modelCount = 0
+  let modelsError: unknown
   let searchConfigured = false
-  try {
-    await writeSettings(settings, 'web-search-deepseek', [
-      { op: 'set', path: ['baseURL'], value: `${input.gatewayBaseUrl.replace(/\/+$/, '')}/v1` },
-      { op: 'set', path: ['apiKeyEnv'], value: GOOFTOKEN_CREDENTIAL_REF },
-      { op: 'set', path: ['model'], value: input.selection.searchModel },
-    ])
-    await writeSettings(settings, 'web', [
-      { op: 'set', path: ['searchProvider'], value: GOOFTOKEN_SEARCH_PROVIDER },
-    ])
-    searchConfigured = true
-  } catch (error) {
-    notes.push(`搜索配置未写入：${error instanceof Error ? error.message : String(error)}`)
-    log.warn(notes[notes.length - 1]!)
-  }
+  let searchError: unknown
 
-  const llm = serviceOf<LlmLike>(ctx, 'llm')
-  await waitForProvider(llm, GOOFTOKEN_PROVIDER_ID, log)
-  if (!input.keepDefault) {
-    const defaultModel = serviceOf<AgentDefaultModelLike>(ctx, 'agentDefaultModel')
-    if (!defaultModel) {
-      notes.push('当前 DSH 没有 agentDefaultModel 服务，默认模型未切换。')
-    } else {
-      try {
-        await defaultModel.saveSelection({ provider: GOOFTOKEN_PROVIDER_ID, model: input.selection.defaultModel })
-      } catch (error) {
-        notes.push(`默认模型未切换：${error instanceof Error ? error.message : String(error)}`)
+  if (input.targets.models) {
+    try {
+      const provider = {
+        displayName: GOOFTOKEN_PROVIDER_NAME,
+        api: input.config.modelProtocol,
+        baseURL: protocolBase(input.gatewayBaseUrl, input.config.modelProtocol),
+        apiKeyEnv: GOOFTOKEN_CREDENTIAL_REF,
+        models: chosen.map((model) => {
+          const profile: Record<string, unknown> = { id: model.id, name: modelName(model) }
+          const modality = modelInput(model)
+          if (modality) profile.input = modality
+          const reasoningEfforts = modelReasoningEfforts(model)
+          if (reasoningEfforts !== undefined) profile.reasoningEfforts = reasoningEfforts
+          return profile
+        }),
       }
+      await writeSettings(settings, 'llm-pi-ai', [
+        { op: 'set', path: ['providers', GOOFTOKEN_PROVIDER_ID], value: provider },
+      ])
+
+      const llm = serviceOf<LlmLike>(ctx, 'llm')
+      await waitForProvider(llm, GOOFTOKEN_PROVIDER_ID, log)
+      if (!input.keepDefault) {
+        const defaultModel = serviceOf<AgentDefaultModelLike>(ctx, 'agentDefaultModel')
+        if (!defaultModel) {
+          notes.push('当前 DSH 没有 agentDefaultModel 服务，默认模型未切换。')
+        } else {
+          try {
+            await defaultModel.saveSelection({ provider: GOOFTOKEN_PROVIDER_ID, model: input.selection!.defaultModel })
+          } catch (error) {
+            notes.push(`默认模型未切换：${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+      modelsConfigured = true
+      modelCount = chosen.length
+    } catch (error) {
+      modelsError = error
+      notes.push(`模型配置未写入：${error instanceof Error ? error.message : String(error)}`)
+      log.warn(notes[notes.length - 1]!)
     }
   }
 
-  await input.store.saveAccount({
+  if (input.targets.search) {
+    try {
+      await writeSettings(settings, 'web-search-deepseek', [
+        { op: 'set', path: ['baseURL'], value: `${input.gatewayBaseUrl.replace(/\/+$/, '')}/v1` },
+        { op: 'set', path: ['apiKeyEnv'], value: GOOFTOKEN_CREDENTIAL_REF },
+        { op: 'set', path: ['model'], value: GOOFTOKEN_SEARCH_MODEL },
+      ])
+      await writeSettings(settings, 'web', [
+        { op: 'set', path: ['searchProvider'], value: GOOFTOKEN_SEARCH_PROVIDER },
+      ])
+      searchConfigured = true
+    } catch (error) {
+      searchError = error
+      notes.push(`搜索配置未写入：${error instanceof Error ? error.message : String(error)}`)
+      log.warn(notes[notes.length - 1]!)
+    }
+  }
+
+  // 请求了配置但两项都没成功：抛出原始错误。
+  if (!modelsConfigured && !searchConfigured) throw modelsError ?? searchError
+
+  const current = await input.store.load()
+  const account: AccountRecord = {
+    ...current.account,
     ...input.account,
     keyName: GOOFTOKEN_API_KEY_NAME,
     keySource: input.account.keySource ?? 'auto',
     gatewayBaseUrl: input.gatewayBaseUrl,
-    providerId: GOOFTOKEN_PROVIDER_ID,
-    model: input.selection.defaultModel,
-    searchModel: input.selection.searchModel,
     configuredAt: Date.now(),
-  })
+  }
+  if (input.targets.models) {
+    account.providerId = GOOFTOKEN_PROVIDER_ID
+    account.model = input.selection!.defaultModel
+  }
+  if (input.targets.search) account.searchConfigured = searchConfigured
+  await input.store.saveAccount(account)
 
   return {
     providerId: GOOFTOKEN_PROVIDER_ID,
-    modelCount: chosen.length,
-    defaultModel: input.keepDefault ? undefined : input.selection.defaultModel,
+    targets: input.targets,
+    modelsConfigured,
+    modelCount,
+    defaultModel: modelsConfigured && !input.keepDefault ? input.selection!.defaultModel : undefined,
     searchConfigured,
     notes,
-    fallback: input.selection.fallback,
+    fallback: input.selection?.fallback ?? false,
   }
 }

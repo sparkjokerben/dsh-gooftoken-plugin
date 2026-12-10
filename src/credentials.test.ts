@@ -53,7 +53,7 @@ const ACCOUNT: AccountRecord = {
   gatewayBaseUrl: 'https://code.example.com',
   providerId: 'gooftoken',
   model: 'deepseek-v4-pro-standard',
-  searchModel: 'deepseek-v4-flash-standard',
+  searchConfigured: true,
   configuredAt: 1_700_000_000_000,
 }
 
@@ -126,7 +126,7 @@ describe('credential record store', () => {
       identity: { bundle: { keyId: 'kid' } },
       pins: { 'peer-1': 'hash-1' },
       nodeName: '我的 Mac',
-      account: { keySource: 'auto', model: 'deepseek-v4-pro-standard' },
+      account: { keySource: 'auto', model: 'deepseek-v4-pro-standard', searchConfigured: true },
     })
     expect(memory.calls).toContain('modify:dsh-gooftoken-plugin/state')
 
@@ -166,6 +166,19 @@ describe('credential record store', () => {
     await expect(createCredentialStore(fakeContext(badAccount.provider), LOG).load()).rejects.toMatchObject({
       code: 'REMOTE_CREDENTIALS_CORRUPT',
     })
+    const badSearch = memoryProvider({ kind: 'grant', payload: { pins: {}, account: { searchConfigured: 'yes' } } })
+    await expect(createCredentialStore(fakeContext(badSearch.provider), LOG).load()).rejects.toMatchObject({
+      code: 'REMOTE_CREDENTIALS_CORRUPT',
+    })
+  })
+
+  it('maps the legacy searchModel field to searchConfigured', async () => {
+    const legacy = memoryProvider({
+      kind: 'grant',
+      payload: { pins: {}, account: { searchModel: 'deepseek-v4-flash-standard' } },
+    })
+    const state = await createCredentialStore(fakeContext(legacy.provider), LOG).load()
+    expect(state.account?.searchConfigured).toBe(true)
   })
 
   it('rejects a blank host name and a corrupt grant', async () => {

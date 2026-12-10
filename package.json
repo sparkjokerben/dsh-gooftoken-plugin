@@ -1,6 +1,6 @@
 {
   "name": "@gooftoken/dsh-gooftoken-plugin",
-  "version": "0.1.2",
+  "version": "1.1.0",
   "description": "DeepSeek Harness plugin: GoofToken OIDC account, one-click AI API key/model/search setup, and relay-based remote control.",
   "license": "MIT",
   "type": "module",
@@ -66,11 +66,13 @@
   "scripts": {
     "build": "tsdown",
     "prepare": "npm run build",
-    "pack:release": "node ./scripts/pack-release.mjs",
     "test:dist": "node ./scripts/smoke-entry.mjs && node ./scripts/smoke-client-entry.mjs",
     "typecheck": "tsc --noEmit --pretty false",
     "test": "vitest",
     "test:run": "vitest run"
+  },
+  "nx": {
+    "includedScripts": []
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0",
@@ -98,7 +100,7 @@
     "@deepseek-ai/dsh-settings": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
     "@deepseek-ai/dsh-user-questions": "0.2.2-rc.5",
-    "@types/node": "^24.0.0",
+    "@types/node": "catalog:",
     "@types/react": "^19.3.0",
     "@types/ws": "^8.18.0",
     "react": "^19.3.1",

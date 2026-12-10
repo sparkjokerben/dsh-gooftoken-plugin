@@ -21,10 +21,10 @@ function codeOf(fn: () => unknown): string | undefined {
 describe('resolveConfig', () => {
   it('uses the official deployment by default', () => {
     const resolved = resolveConfig(Config({}))
-    expect(resolved.issuerUrl).toBe('https://www.gooftoken.cn')
+    expect(resolved.issuerUrl).toBe('https://www.gooftoken.cloud')
     expect(resolved.relayUrl).toBe('wss://mp.goof.com.cn')
     expect(resolved.clientId).toBe('dsh-gooftoken-plugin')
-    expect(resolved.gatewayFallback).toBe('https://code.gooftoken.cn')
+    expect(resolved.gatewayFallback).toBe('https://code.gooftoken.cloud')
   })
 
   it('exposes loopback address overrides for local integration', () => {
@@ -81,14 +81,12 @@ describe('resolveConfig', () => {
       notifyOnApproval: false,
       modelProtocol: 'openai-completions',
       defaultModel: 'deepseek-v4-pro-standard',
-      searchModel: 'deepseek-v4-flash-standard',
     })
     expect(resolved.webuiE2ee).toBe(false)
     expect(resolved.notifyOnTurnEnd).toBe(false)
     expect(resolved.notifyOnApproval).toBe(false)
     expect(resolved.modelProtocol).toBe('openai-completions')
     expect(resolved.defaultModel).toBe('deepseek-v4-pro-standard')
-    expect(resolved.searchModel).toBe('deepseek-v4-flash-standard')
   })
 
   it('defaults the host display name to DeepSeek Harness', () => {

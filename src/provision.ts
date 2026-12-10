@@ -66,6 +66,40 @@ function endpoint(issuerUrl: string): string {
   return `${issuerUrl.replace(/\/+$/, '')}/api/v1/dsh/account/provision`
 }
 
+const PROVISION_ATTEMPTS = 3
+const PROVISION_BACKOFF_MS = [300, 1_000]
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+}
+
+interface ProvisionResponse {
+  response: Response
+  text: string
+}
+
+/** 一次签发请求；传输层失败向上抛，由调用方决定是否重试。 */
+async function postProvision(
+  grant: Grant,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+): Promise<ProvisionResponse> {
+  const response = await fetchImpl(endpoint(grant.issuer), {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${grant.accessToken}`,
+      accept: 'application/json',
+      'content-type': 'application/json',
+    },
+    body: '{}',
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  return { response, text: await response.text() }
+}
+
 function messageOf(payload: unknown, fallback: string): string {
   if (!isDict(payload)) return fallback
   return readString(payload.message) ?? readString(payload.error) ?? fallback
@@ -74,26 +108,29 @@ function messageOf(payload: unknown, fallback: string): string {
 /** Exchange a valid OIDC grant for the account's dedicated AI API key. */
 export async function provisionAccount(
   grant: Grant,
-  options: { fetch?: typeof fetch; timeoutMs?: number } = {},
+  options: { fetch?: typeof fetch; timeoutMs?: number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<ProvisionResult> {
   const fetchImpl = options.fetch ?? globalThis.fetch
-  let response: Response
-  try {
-    response = await fetchImpl(endpoint(grant.issuer), {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${grant.accessToken}`,
-        accept: 'application/json',
-        'content-type': 'application/json',
-      },
-      body: '{}',
-      signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
-    })
-  } catch (error) {
-    throw new ProvisionError('PROVISION_FAILED', `无法连接 GoofToken 账号服务：${error instanceof Error ? error.message : String(error)}`, { cause: error })
+  const sleep = options.sleep ?? defaultSleep
+  const timeoutMs = options.timeoutMs ?? 15_000
+  let attempt: ProvisionResponse | undefined
+  let lastError: unknown
+  for (let index = 0; index < PROVISION_ATTEMPTS; index += 1) {
+    try {
+      attempt = await postProvision(grant, fetchImpl, timeoutMs)
+      break
+    } catch (error) {
+      lastError = error
+      if (index >= PROVISION_ATTEMPTS - 1) break
+      await sleep(PROVISION_BACKOFF_MS[index] ?? PROVISION_BACKOFF_MS[PROVISION_BACKOFF_MS.length - 1])
+    }
   }
-
-  const text = await response.text()
+  if (!attempt) {
+    const message = lastError instanceof Error ? lastError.message : String(lastError)
+    throw new ProvisionError('PROVISION_FAILED', `无法连接 GoofToken 账号服务：${message}`, { cause: lastError })
+  }
+  const { response } = attempt
+  const text = attempt.text
   let payload: unknown
   try {
     payload = text ? JSON.parse(text) : undefined

@@ -512,7 +512,7 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     if (!Array.isArray(ids)) return blocked
     for (const id of ids) {
       if (typeof id !== 'string' || id.length === 0) continue
-      let shared = true
+      let shared: boolean
       try {
         shared = deps.isSessionShared(id)
       } catch {

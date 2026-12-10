@@ -38,7 +38,7 @@ export interface AccountRecord {
   gatewayBaseUrl?: string
   providerId?: string
   model?: string
-  searchModel?: string
+  searchConfigured?: boolean
   configuredAt?: number
 }
 
@@ -179,6 +179,12 @@ function readOptionalNumber(value: unknown, field: string): number | undefined {
   return value
 }
 
+function readOptionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'boolean') throw corrupt(`credential field ${field} must be a boolean`)
+  return value
+}
+
 function parseAccount(value: unknown): AccountRecord | undefined {
   if (value === undefined || value === null) return undefined
   if (!isDict(value)) throw corrupt('credential field account must be an object')
@@ -186,6 +192,8 @@ function parseAccount(value: unknown): AccountRecord | undefined {
   if (source !== undefined && source !== 'auto' && source !== 'manual') {
     throw corrupt('credential field account.keySource must be "auto" or "manual"')
   }
+  // 旧记录用 searchModel 表示已配置过搜索。
+  const legacySearch = typeof value.searchModel === 'string' && value.searchModel.trim() ? true : undefined
   return {
     userId: readOptionalNumber(value.userId, 'account.userId'),
     email: readOptionalString(value.email, 'account.email'),
@@ -198,7 +206,7 @@ function parseAccount(value: unknown): AccountRecord | undefined {
     gatewayBaseUrl: readOptionalString(value.gatewayBaseUrl, 'account.gatewayBaseUrl'),
     providerId: readOptionalString(value.providerId, 'account.providerId'),
     model: readOptionalString(value.model, 'account.model'),
-    searchModel: readOptionalString(value.searchModel, 'account.searchModel'),
+    searchConfigured: readOptionalBoolean(value.searchConfigured, 'account.searchConfigured') ?? legacySearch,
     configuredAt: readOptionalNumber(value.configuredAt, 'account.configuredAt'),
   }
 }

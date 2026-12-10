@@ -48,6 +48,13 @@ interface ControlStatusData {
   /** Structured account/setup state from the Host. */
   account?: {
     loggedIn?: boolean
+    /** 设备授权是否仍在等待用户确认。 */
+    loginPending?: boolean
+    /** 设备码过期时间（epoch ms）。 */
+    loginExpiresAt?: number
+    /** 最近一次登录失败原因；成功后清空。 */
+    loginError?: string
+    loginErrorCode?: string
     email?: string
     name?: string
     tierCode?: string
@@ -55,7 +62,7 @@ interface ControlStatusData {
     keyName?: string
     providerId?: string
     model?: string
-    searchModel?: string
+    searchConfigured?: boolean
     configured?: boolean
   }
   /** 宿主在小程序远控列表里的显示名。 */
@@ -415,23 +422,35 @@ export function RemoteAction(props: SessionHeaderProps): React.ReactElement {
     return () => doc.removeEventListener?.('mousedown', onPointer, true)
   }, [open])
 
-  // 登录后自动收起登录态。
+  // 登录状态轮询：成功收起、失败提示、超时不再无限等待。
   React.useEffect(() => {
     if (!open || mode !== 'login') return
     let alive = true
-    const deadline = Date.now() + 10 * 60_000
+    const deadline = Date.now() + LOGIN_POLL_TIMEOUT_MS
     const timer = setInterval(() => {
-      if (Date.now() > deadline) {
-        clearInterval(timer)
-        return
-      }
       void requestStatus()
         .then((response) => {
-          if (!alive || response.data?.loggedIn !== true) return
-          clearInterval(timer)
-          setData(response.data ?? {})
-          setMode('menu')
-          setNotice({ text: '已登录 GoofToken。', tone: 'success' })
+          if (!alive) return
+          const data = response.data
+          if (data?.loggedIn === true) {
+            clearInterval(timer)
+            setData(data)
+            setMode('menu')
+            setNotice({ text: '已登录 GoofToken。', tone: 'success' })
+            return
+          }
+          const failure = data?.account?.loginError
+          if (failure) {
+            clearInterval(timer)
+            setMode('menu')
+            setNotice({ text: failure, tone: 'error' })
+            return
+          }
+          if (Date.now() > (data?.account?.loginExpiresAt || deadline)) {
+            clearInterval(timer)
+            setMode('menu')
+            setNotice({ text: '登录已超时，请重新登录。', tone: 'error' })
+          }
         })
         .catch(() => undefined)
     }, 1500)
@@ -751,6 +770,8 @@ interface OverlayDialogState {
   link?: { label: string; url: string }
   /** 设备授权模式下要用户核对的短码。 */
   code?: string
+  /** 登录失败/过期后重新发起登录。 */
+  retry?: { label: string; onClick: () => void }
 }
 
 interface OverlayRenameState {
@@ -877,6 +898,9 @@ function closeOverlay(): void {
 let loginPollTimer: ReturnType<typeof setInterval> | undefined
 let loginPollSeq = 0
 
+/** 没拿到服务端过期时间时的本地兜底。 */
+const LOGIN_POLL_TIMEOUT_MS = 10 * 60_000
+
 function stopLoginPoll(): void {
   loginPollSeq += 1
   if (loginPollTimer !== undefined) {
@@ -885,7 +909,29 @@ function stopLoginPoll(): void {
   }
 }
 
-/** 登录成功由宿主异步完成；弹层轮询状态，成功后自动收起。 */
+/** 登录失败/过期时把弹层切到可重试状态，而不是一直挂着过期短码。 */
+function showLoginFailure(sessionId: string, reason: string): void {
+  stopLoginPoll()
+  showDialog({
+    title: '登录 GoofToken',
+    body: `${reason}\n\n可以重新登录；每次会生成新的短码。`,
+    retry: { label: '重新登录', onClick: () => retryLogin(sessionId) },
+  })
+}
+
+function retryLogin(sessionId: string): void {
+  stopLoginPoll()
+  void postAction({ action: 'login', sessionId })
+    .then((response) => {
+      const text = resultText(response, '已发起登录。')
+      showLoginDialog(sessionId, text, firstUrl(text))
+    })
+    .catch((err: unknown) => {
+      showDialog({ title: '登录 GoofToken', body: errorText(err) })
+    })
+}
+
+/** 登录成功由宿主异步完成；轮询状态，成功后收起，失败或过期切到可重试态。 */
 function showLoginDialog(sessionId: string, text: string, url: string | undefined): void {
   stopLoginPoll()
   showDialog({
@@ -895,15 +941,27 @@ function showLoginDialog(sessionId: string, text: string, url: string | undefine
     code: loginCodeOf(text),
   })
   const seq = loginPollSeq
+  const localDeadline = Date.now() + LOGIN_POLL_TIMEOUT_MS
   loginPollTimer = setInterval(() => {
     void requestStatus(sessionId)
       .then((response) => {
         if (seq !== loginPollSeq) return
-        if (response.ok === false || response.data?.loggedIn !== true) return
-        if (overlayState?.kind !== 'dialog' || overlayState.title !== '登录 GoofToken') return
-        closeOverlay()
-        showToast('已登录 GoofToken。', 'success')
-        emitControlChanged()
+        if (response.ok === false) return
+        const data = response.data
+        if (data?.loggedIn === true) {
+          if (overlayState?.kind !== 'dialog' || overlayState.title !== '登录 GoofToken') return
+          closeOverlay()
+          showToast('已登录 GoofToken。', 'success')
+          emitControlChanged()
+          return
+        }
+        const account = data?.account
+        if (account?.loginError) {
+          showLoginFailure(sessionId, account.loginError)
+          return
+        }
+        const deadline = account?.loginExpiresAt && account.loginExpiresAt > 0 ? account.loginExpiresAt : localDeadline
+        if (Date.now() > deadline) showLoginFailure(sessionId, '登录超时：短码已过期。')
       })
       .catch(() => undefined)
   }, 1500)
@@ -1248,6 +1306,22 @@ const MODEL_META: React.CSSProperties = {
   lineHeight: '16px',
   color: 'var(--dsw-alias-label-secondary, #5b6573)',
 }
+const TARGET_ROW: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  marginTop: 12,
+  fontSize: 13,
+  fontWeight: 600,
+}
+const TARGET_TOGGLE: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 6,
+  fontSize: 12,
+  fontWeight: 400,
+  cursor: 'pointer',
+}
 
 function ModelsDialog(props: {
   sessionId?: string
@@ -1260,6 +1334,8 @@ function ModelsDialog(props: {
   const [selected, setSelected] = React.useState<Set<string>>(
     () => new Set(props.defaultIds.filter(id => props.models.some(model => model.id === id))),
   )
+  const [configureModels, setConfigureModels] = React.useState(true)
+  const [configureSearch, setConfigureSearch] = React.useState(true)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | null>(null)
 
@@ -1289,8 +1365,12 @@ function ModelsDialog(props: {
 
   async function apply(): Promise<void> {
     if (busy) return
-    const ids = [...selected]
-    if (ids.length === 0) {
+    if (!configureModels && !configureSearch) {
+      setError('至少选择一项配置。')
+      return
+    }
+    const ids = configureModels ? [...selected] : []
+    if (configureModels && ids.length === 0) {
       setError('至少选择一个模型。')
       return
     }
@@ -1300,6 +1380,8 @@ function ModelsDialog(props: {
       const response = await postAction({
         action: 'account.setup.apply',
         ids,
+        models: configureModels,
+        search: configureSearch,
         apiKey: props.apiKey,
         keepDefault: props.keepDefault,
         sessionId: props.sessionId,
@@ -1313,13 +1395,31 @@ function ModelsDialog(props: {
     }
   }
 
+  const modelsDisabled = busy || !configureModels
+  const nothingSelected = !configureModels && !configureSearch
+
   return React.createElement(
     'div',
     { style: OVERLAY_BACKDROP },
     React.createElement(
       'div',
-      { role: 'dialog', 'aria-modal': true, 'aria-label': '选择模型与档位', style: OVERLAY_CARD },
-      React.createElement('div', { style: OVERLAY_TITLE }, '选择模型与档位'),
+      { role: 'dialog', 'aria-modal': true, 'aria-label': '一键配置：模型与网页搜索', style: OVERLAY_CARD },
+      React.createElement('div', { style: OVERLAY_TITLE }, '一键配置：模型与网页搜索'),
+      React.createElement(
+        'div',
+        { style: TARGET_ROW },
+        React.createElement(
+          'label',
+          { style: TARGET_TOGGLE },
+          React.createElement('input', {
+            type: 'checkbox',
+            checked: configureModels,
+            disabled: busy,
+            onChange: () => setConfigureModels(previous => !previous),
+          }),
+          '配置模型',
+        ),
+      ),
       React.createElement(
         'div',
         { style: OVERLAY_HINT },
@@ -1327,7 +1427,7 @@ function ModelsDialog(props: {
       ),
       React.createElement(
         'div',
-        { style: MODEL_LIST },
+        { style: { ...MODEL_LIST, opacity: configureModels ? 1 : 0.5 } },
         groups.map(group => {
           const ids = idsOf(group)
           const all = ids.length > 0 && ids.every(id => selected.has(id))
@@ -1340,7 +1440,7 @@ function ModelsDialog(props: {
               React.createElement('input', {
                 type: 'checkbox',
                 checked: all,
-                disabled: busy,
+                disabled: modelsDisabled,
                 onChange: () => toggleGroup(group),
                 style: { marginTop: 2 },
               }),
@@ -1361,11 +1461,11 @@ function ModelsDialog(props: {
                 if (!id) return null
                 return React.createElement(
                   'label',
-                  { key: id, style: { ...MODEL_CHIP, opacity: busy ? 0.6 : 1 } },
+                  { key: id, style: { ...MODEL_CHIP, opacity: modelsDisabled ? 0.6 : 1 } },
                   React.createElement('input', {
                     type: 'checkbox',
                     checked: selected.has(id),
-                    disabled: busy,
+                    disabled: modelsDisabled,
                     onChange: () => toggleId(id),
                   }),
                   React.createElement('span', null, gradeOptionLabel(grade, group.suffixes.get(grade) ?? '')),
@@ -1374,6 +1474,26 @@ function ModelsDialog(props: {
             ),
           )
         }),
+      ),
+      React.createElement(
+        'div',
+        { style: { ...TARGET_ROW, marginTop: 12 } },
+        React.createElement(
+          'label',
+          { style: TARGET_TOGGLE },
+          React.createElement('input', {
+            type: 'checkbox',
+            checked: configureSearch,
+            disabled: busy,
+            onChange: () => setConfigureSearch(previous => !previous),
+          }),
+          '配置网页搜索',
+        ),
+      ),
+      React.createElement(
+        'div',
+        { style: { ...MODEL_META, marginTop: 4 } },
+        '写入 web-search-deepseek（model 固定 gt-search）并切换 web.searchProvider = deepseek-official。',
       ),
       error ? React.createElement('div', { style: OVERLAY_ERROR }, error) : null,
       React.createElement(
@@ -1394,7 +1514,7 @@ function ModelsDialog(props: {
           {
             type: 'button',
             style: OVERLAY_BUTTON,
-            disabled: busy,
+            disabled: modelsDisabled,
             onClick: () => setSelected(new Set(props.models.map(model => model.id))),
           },
           '全选',
@@ -1404,14 +1524,19 @@ function ModelsDialog(props: {
           {
             type: 'button',
             style: OVERLAY_BUTTON,
-            disabled: busy || selected.size === 0,
+            disabled: modelsDisabled || selected.size === 0,
             onClick: () => setSelected(new Set()),
           },
           '清空',
         ),
         React.createElement(
           'button',
-          { type: 'button', style: OVERLAY_PRIMARY, disabled: busy || selected.size === 0, onClick: () => void apply() },
+          {
+            type: 'button',
+            style: OVERLAY_PRIMARY,
+            disabled: busy || nothingSelected || (configureModels && selected.size === 0),
+            onClick: () => void apply(),
+          },
           busy ? '写入中…' : '应用配置',
         ),
       ),
@@ -1480,6 +1605,13 @@ function RemoteOverlay(): React.ReactElement | null {
                 },
               },
               state.link.label,
+            )
+          : null,
+        state.retry
+          ? React.createElement(
+              'button',
+              { type: 'button', style: OVERLAY_PRIMARY, onClick: state.retry.onClick },
+              state.retry.label,
             )
           : null,
         React.createElement(
@@ -1950,12 +2082,12 @@ async function buildRemoteOptions(
     loggedIn
       ? {
           id: 'account.setup',
-          label: configured ? '重新一键配置…' : '一键配置 AI API Key / 模型 / 搜索',
+          label: configured ? '重新一键配置…' : '一键配置 AI API Key / 模型 / 网页搜索',
           detail: configured
-            ? `当前模型 ${account.model || '未知'}；会重新获取 Key 并让你选择模型/档位`
-            : '自动获取 GoofToken AI API Key，然后选择模型和档位',
+            ? `当前模型 ${account.model || '未知'}；会重新获取 Key 并让你选择配置模型和/或网页搜索`
+            : '自动获取 GoofToken AI API Key，然后选择配置模型和/或网页搜索',
         }
-      : { id: 'account.login', label: '登录 GoofToken', detail: '设备授权：打开授权页确认短码，登录后可直接配置模型' },
+      : { id: 'account.login', label: '登录 GoofToken', detail: '设备授权：打开授权页确认短码，登录后可按需配置模型与搜索' },
   )
   options.push({
     id: 'account.manual',
@@ -2060,7 +2192,7 @@ async function runRemoteOption(session: ClientSessionLike, option: SelectOptionL
         keyName?: string
         providerId?: string
         model?: string
-        searchModel?: string
+        searchConfigured?: boolean
         configured?: boolean
       }
       const lines = [
@@ -2069,7 +2201,7 @@ async function runRemoteOption(session: ClientSessionLike, option: SelectOptionL
         account.tierName || account.tierCode ? `档位：${account.tierName || account.tierCode}` : '',
         account.configured ? `配置：${account.providerId || 'gooftoken'} / ${account.model || '未选模型'}` : '配置：未配置',
         account.keySource ? `Key 来源：${account.keySource === 'manual' ? '手动填写' : '自动签发'}` : '',
-        account.searchModel ? `搜索模型：${account.searchModel}` : '',
+        `搜索服务：${account.searchConfigured ? '已配置' : '未配置'}`,
       ].filter(Boolean)
       showDialog({ title: 'GoofToken 账号', body: lines.join('\n') })
     } else if (option.id === 'account.logout') {

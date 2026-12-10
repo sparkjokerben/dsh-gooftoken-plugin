@@ -373,11 +373,34 @@ describe('control route', () => {
       createRequest('POST', CONTROL_ROUTE_PATH, { action: 'account.setup.apply', ids: ['m1', 'm2'], keepDefault: true }),
       createResponse(),
     )
-    expect(harness.controller.setupApply).toHaveBeenCalledWith(['m1', 'm2'], undefined, true)
+    expect(harness.controller.setupApply).toHaveBeenCalledWith(
+      ['m1', 'm2'], undefined, true, { models: true, search: true },
+    )
+
+    const searchOnly = createResponse()
+    await run(
+      harness.routes[0],
+      createRequest('POST', CONTROL_ROUTE_PATH, {
+        action: 'account.setup.apply', ids: [], models: false, search: true,
+      }),
+      searchOnly,
+    )
+    expect(searchOnly.statusCode).toBe(200)
+    expect(harness.controller.setupApply).toHaveBeenCalledWith([], undefined, false, { models: false, search: true })
 
     const empty = createResponse()
     await run(harness.routes[0], createRequest('POST', CONTROL_ROUTE_PATH, { action: 'account.setup.apply', ids: [] }), empty)
     expect(empty.statusCode).toBe(400)
+
+    const noTargets = createResponse()
+    await run(
+      harness.routes[0],
+      createRequest('POST', CONTROL_ROUTE_PATH, {
+        action: 'account.setup.apply', ids: [], models: false, search: false,
+      }),
+      noTargets,
+    )
+    expect(noTargets.statusCode).toBe(400)
   })
 
   it('returns command text for status and runs reset/login/logout', async () => {

@@ -6,7 +6,6 @@ import {
   groupModels,
   modelOptionLabel,
   pickDefaultModel,
-  pickSearchModel,
   type GatewayModel,
 } from './models'
 
@@ -51,7 +50,6 @@ describe('gateway model catalog', () => {
   it('picks a preferred deepseek standard/pro model', () => {
     const ids = MODELS.map(model => model.id)
     expect(pickDefaultModel(MODELS, ids)).toBe('deepseek-v4-pro-standard')
-    expect(pickSearchModel(MODELS, ids)).toBe('deepseek-v4-pro-standard')
     expect(pickDefaultModel(MODELS, ids, 'claude-sonnet-standard')).toBe('claude-sonnet-standard')
   })
 })

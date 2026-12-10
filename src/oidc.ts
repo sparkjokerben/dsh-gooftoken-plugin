@@ -80,6 +80,8 @@ export interface OidcDeps {
   now?: () => number
   /** 单次 HTTP 请求超时；默认 15 秒。 */
   requestTimeoutMs?: number
+  /** 重试等待；测试可注入立即返回。 */
+  sleep?: (ms: number) => Promise<void>
 }
 
 const DEFAULT_SCOPES = ['openid', 'profile', 'email', 'offline_access']
@@ -87,6 +89,11 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
 const DEFAULT_EXPIRES_IN_SECONDS = 600
 const DEFAULT_INTERVAL_SECONDS = 5
 const SLOW_DOWN_INCREMENT_SECONDS = 5
+const DEVICE_AUTHORIZATION_BACKOFF_MS = [300, 1_000]
+/** 轮询连续瞬态失败上限：超过才终结，避免一次丢包就判死。 */
+const MAX_TRANSIENT_FAILURES = 8
+const TRANSIENT_BACKOFF_STEP_MS = 1_000
+const TRANSIENT_BACKOFF_CAP_MS = 15_000
 const DEVICE_AUTHORIZATION_PATH = '/oidc/oauth2/device_authorization'
 const TOKEN_PATH = '/oidc/oauth2/token'
 const REVOKE_PATH = '/oidc/oauth2/revoke'
@@ -110,6 +117,32 @@ function readString(value: unknown): string | undefined {
 
 function readPositiveInt(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+}
+
+function sleepWith(deps: OidcDeps, ms: number): Promise<void> {
+  return (deps.sleep ?? defaultSleep)(ms)
+}
+
+/**
+ * 瞬态失败：网络/超时，或 token 端点没给出协议错误（网关 5xx、代理返回非 JSON）。
+ * 这类失败应当继续轮询；只有 OAuth 明确的错误码才终结登录。
+ */
+function isTransientFailure(error: unknown): boolean {
+  if (!(error instanceof OidcError)) return false
+  if (error.code === 'REMOTE_OIDC_NETWORK' || error.code === 'REMOTE_OIDC_TIMEOUT') return true
+  if (error.code === 'REMOTE_OIDC_DEVICE_AUTHORIZATION_FAILED') {
+    return error.status !== undefined && error.status >= 500
+  }
+  if (error.code !== 'REMOTE_OIDC_TOKEN_FAILED') return false
+  if (error.oauthError === 'temporarily_unavailable') return true
+  return error.oauthError === undefined
 }
 
 export interface RequestOptions {
@@ -143,7 +176,8 @@ async function postForm(options: RequestOptions): Promise<ParsedResponse> {
     throw new OidcError(code, `OIDC request failed: ${error.message}`, { cause: error })
   }
 
-  const text = await response.text()
+  const text = await readBody(response)
+
   let payload: unknown
   try {
     payload = text ? JSON.parse(text) : undefined
@@ -151,6 +185,17 @@ async function postForm(options: RequestOptions): Promise<ParsedResponse> {
     payload = undefined
   }
   return { response, payload }
+}
+
+/** 读响应体也可能被弱网中断：统一映射成可重试的 OIDC 错误。 */
+async function readBody(response: Response): Promise<string> {
+  try {
+    return await response.text()
+  } catch (err) {
+    const error = asError(err)
+    const code = error.name === 'TimeoutError' || error.name === 'AbortError' ? 'REMOTE_OIDC_TIMEOUT' : 'REMOTE_OIDC_NETWORK'
+    throw new OidcError(code, `OIDC response was interrupted: ${error.message}`, { cause: error })
+  }
 }
 
 function oauthFailure(payload: unknown): { error?: string; description?: string } {
@@ -257,25 +302,40 @@ export function createOidcClient(deps: OidcDeps): OidcClient {
     }
   }
 
+  /** 设备码申请可安全重试：失败时还没有拿到任何码，不会留下悬空授权。 */
+  async function requestDeviceWithRetry(): Promise<DeviceAuthorization> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await requestDeviceAuthorization({
+          endpoint: deviceEndpoint,
+          fetchImpl,
+          timeoutMs: requestTimeoutMs,
+          form: {
+            client_id: deps.config.clientId,
+            scope: DEFAULT_SCOPES.join(' '),
+          },
+        })
+      } catch (err) {
+        if (!isTransientFailure(err) || attempt >= DEVICE_AUTHORIZATION_BACKOFF_MS.length) throw err
+        deps.log.debug(`OIDC 设备码申请失败（第 ${attempt + 1} 次），稍后重试：${asError(err).message}`)
+        await sleepWith(deps, DEVICE_AUTHORIZATION_BACKOFF_MS[attempt])
+        if (disposed) throw new OidcError('REMOTE_OIDC_CANCELLED', 'OIDC client has been disposed')
+      }
+    }
+  }
+
   async function start(): Promise<OidcLogin> {
     if (disposed) throw new OidcError('REMOTE_OIDC_CANCELLED', 'OIDC client has been disposed')
     if (current) return current
 
-    const device = await requestDeviceAuthorization({
-      endpoint: deviceEndpoint,
-      fetchImpl,
-      timeoutMs: requestTimeoutMs,
-      form: {
-        client_id: deps.config.clientId,
-        scope: DEFAULT_SCOPES.join(' '),
-      },
-    })
+    const device = await requestDeviceWithRetry()
 
     const deadline = now() + device.expiresIn * 1000
     let settled = false
     let polling = false
     let timer: NodeJS.Timeout | undefined
     let intervalMs = Math.max(device.interval, 1) * 1000
+    let transientFailures = 0
     let resolveWait!: (grant: Grant) => void
     let rejectWait!: (error: Error) => void
     const waiting = new Promise<Grant>((resolve, reject) => {
@@ -339,11 +399,20 @@ export function createOidcClient(deps: OidcDeps): OidcClient {
         settleGrant(grant)
       } catch (err) {
         const failure = asError(err)
-        if (failure instanceof OidcError && failure.code === 'REMOTE_OIDC_TOKEN_FAILED') {
+        if (isTransientFailure(failure)) {
+          transientFailures += 1
+          deps.log.debug(`OIDC 设备轮询暂时失败（连续第 ${transientFailures} 次）：${failure.message}`)
+          if (transientFailures >= MAX_TRANSIENT_FAILURES) {
+            settleError(failure)
+            return
+          }
+        } else if (failure instanceof OidcError && failure.code === 'REMOTE_OIDC_TOKEN_FAILED') {
           switch (failure.oauthError) {
             case 'authorization_pending':
+              transientFailures = 0
               break
             case 'slow_down':
+              transientFailures = 0
               intervalMs += SLOW_DOWN_INCREMENT_SECONDS * 1000
               break
             case 'access_denied':
@@ -368,7 +437,13 @@ export function createOidcClient(deps: OidcDeps): OidcClient {
       } finally {
         polling = false
       }
-      if (!settled) schedule(intervalMs)
+      if (!settled) schedule(nextDelay())
+    }
+
+    /** 瞬态失败按次数小幅退避，正常轮询仍用协议间隔。 */
+    function nextDelay(): number {
+      if (transientFailures === 0) return intervalMs
+      return Math.min(intervalMs + transientFailures * TRANSIENT_BACKOFF_STEP_MS, TRANSIENT_BACKOFF_CAP_MS)
     }
 
     const login: OidcLogin = {

@@ -1,16 +1,14 @@
 # @gooftoken/dsh-gooftoken-plugin
 
-DeepSeek Harness 插件：用 OIDC 登录 GoofToken 账号，一键配置 GoofToken AI API Key、模型与网页搜索，并保留原 remote-control 的远控能力。
+DeepSeek Harness 插件：用 OIDC 登录 GoofToken 账号，一键签发/复用 GoofToken AI API Key，并按需配置模型与网页搜索，同时保留原 remote-control 的远控能力。
 
 ## 功能
 
 - **账号登录**：`/gt login` 走 RFC 8628 设备授权：宿主申请设备码并轮询，任意浏览器打开授权页确认短码即可完成，登录态保存在宿主凭据库并可自动刷新；`/gt status` 查看账号、令牌到期时间与远控状态。
-- **一键配置**：`/gt setup` 用登录态向 GoofToken 申请/复用一把专用 AI API Key（调用模型网关的 `sk-` 密钥），拉取模型目录后在 **Web UI 弹层里多选要导入的模型和档位**，再写入 DSH：
-  - `llm-pi-ai.providers.gooftoken`（模型 provider）
-  - `web.searchProvider = deepseek-official`（经 GoofToken 网关执行网页搜索）
-  - `web-search-deepseek.baseURL/apiKeyEnv/model`
-  - `agentDefaultModel` 默认模型
-- **登录后询问**：登录成功会问“是否现在一键配置”，默认是；选是后进入模型/档位选择。
+- **一键配置**：`/gt setup` 用登录态向 GoofToken 申请/复用一把专用 AI API Key（调用模型网关的 `sk-` 密钥），拉取模型目录后在 **Web UI 弹层里选择配置模型和/或网页搜索**；两项独立写入、分别报告，一项失败不影响另一项：
+  - `llm-pi-ai.providers.gooftoken`（模型 provider）与 `agentDefaultModel` 默认模型
+  - `web.searchProvider = deepseek-official`、`web-search-deepseek.baseURL/apiKeyEnv/model`（`model` 固定 `gt-search`）
+- **登录后询问**：登录成功会问“是否现在一键配置”，默认是；选是后进入配置弹层，选择配置模型和/或网页搜索。
 - **手动兜底**：`/gt` 菜单里可手动填写 AI API Key，不依赖服务端签发接口。
 - **远控**：`/gt remote` 保留中继隧道、按 session 共享、宿主级 E2EE、WebUI 全量代理、小程序配对与通知。
 
@@ -27,7 +25,7 @@ dsh plugin --profile web add @gooftoken/dsh-gooftoken-plugin
 ```text
 /gt                          打开 GoofToken 菜单
 /gt login                    登录 GoofToken（设备授权）
-/gt setup [keep-default]     一键配置 AI API Key、模型与搜索
+/gt setup [keep-default]     签发/复用 AI API Key，并按需配置模型和/或网页搜索
 /gt status                   查看账号、配置、隧道和配对状态
 /gt logout                   退出登录并清理本机凭据
 /gt remote on|off|status     开启/关闭当前会话远控，或查看状态
@@ -46,6 +44,8 @@ GoofToken 的调用 ID 是「公开模型 + 档位后缀」，例如 `deepseek-v
 2. Web UI 弹层按 base model 展示档位，默认勾选每个模型的推荐档位；
 3. 只把选中的真实调用 ID 写入 provider，并按目录能力写入图片输入（`input`）与推理档位（`reasoningEfforts`）；非推理模型显式关闭档位。
 
+网页搜索固定使用 `gt-search`，与所选模型无关；只配置搜索时不会改动模型 provider。
+
 没有 Web UI 连接时（纯终端），会按“所有模型 × 推荐档位”兜底并在结果里提示，不会弹问题卡片。
 
 ## 配置
@@ -59,9 +59,9 @@ GoofToken 的调用 ID 是「公开模型 + 档位后缀」，例如 `deepseek-v
 | `notifyOnTurnEnd` / `notifyOnApproval` | `true` | 是否发小程序订阅消息 |
 | `webuiE2ee` | `true` | WebUI 数据面 E2EE；失败回退明文 |
 | `modelProtocol` | `anthropic-messages` | 模型网关协议，可切 `openai-completions` |
-| `defaultModel` / `searchModel` | `''` | 空 = 从用户选中的模型中自动挑 |
+| `defaultModel` | `''` | 空 = 从用户选中的模型中自动挑 |
 
-默认连接官方部署：issuer `https://www.gooftoken.cn`、模型网关 `https://code.gooftoken.cn`、中继 `wss://mp.goof.com.cn`。为本地联调，`issuerUrl` / `relayUrl` / `gatewayUrl` 可覆盖到 loopback（`localhost` / `127.0.0.1`）；非 loopback 覆盖会被拒绝，不开放自建/任意域名。
+默认连接官方部署：issuer `https://www.gooftoken.cloud`、模型网关 `https://code.gooftoken.cloud`、中继 `wss://mp.goof.com.cn`。为本地联调，`issuerUrl` / `relayUrl` / `gatewayUrl` 可覆盖到 loopback（`localhost` / `127.0.0.1`）；非 loopback 覆盖会被拒绝，不开放自建/任意域名。
 
 ## 安全模型
 

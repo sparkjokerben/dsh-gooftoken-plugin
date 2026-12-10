@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Logger } from './config'
 import type { CredentialStore, DeviceIdentity, Grant, PersistedState } from './credentials'
-import { createOidcClient, type OidcClient } from './oidc'
+import { createOidcClient, requestDeviceAuthorization, type OidcClient } from './oidc'
 import { TEST_CONFIG } from './test-config.js'
 
 const CONFIG = TEST_CONFIG
@@ -101,7 +101,11 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function makeClient(store: CredentialStore, fetchImpl: typeof fetch): OidcClient {
+function makeClient(
+  store: CredentialStore,
+  fetchImpl: typeof fetch,
+  extra: { sleep?: (ms: number) => Promise<void> } = {},
+): OidcClient {
   const client = createOidcClient({
     config: CONFIG,
     store,
@@ -110,6 +114,7 @@ function makeClient(store: CredentialStore, fetchImpl: typeof fetch): OidcClient
     nodeId: async () => 'node-test',
     fetch: fetchImpl,
     now: () => NOW,
+    ...(extra.sleep ? { sleep: extra.sleep } : {}),
   })
   clients.push(client)
   return client
@@ -151,6 +156,35 @@ describe('device authorization request', () => {
       oauthError: 'invalid_client',
       status: 401,
     })
+    // 协议拒绝不重试。
+    expect(callsOf(fetchMock)).toHaveLength(1)
+  })
+
+  it('retries transient device authorization failures', async () => {
+    let calls = 0
+    const fetchMock = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) throw new Error('ECONNRESET')
+      return jsonResponse(DEVICE)
+    }) as unknown as typeof fetch
+    const client = makeClient(memoryStore(), fetchMock, { sleep: async () => undefined })
+    const login = await client.start()
+    expect(calls).toBe(2)
+    expect(login.userCode).toBe(DEVICE.user_code)
+    login.cancel('cleanup')
+  })
+
+  it('maps an interrupted response body to a retryable timeout', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        throw new DOMException('body timed out', 'TimeoutError')
+      },
+    })) as unknown as typeof fetch
+    await expect(
+      requestDeviceAuthorization({ endpoint: DEVICE_URL, form: {}, fetchImpl: fetchMock }),
+    ).rejects.toMatchObject({ code: 'REMOTE_OIDC_TIMEOUT' })
   })
 })
 
@@ -206,6 +240,62 @@ describe('device code polling', () => {
     await vi.advanceTimersByTimeAsync(1_000)
     await waiting
     expect(tokenRequests(fetchMock)).toHaveLength(3)
+  })
+
+  it('keeps polling through a transient network error', async () => {
+    let tokenCalls = 0
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url === DEVICE_URL) return jsonResponse(DEVICE)
+      tokenCalls += 1
+      if (tokenCalls === 1) throw new Error('ECONNRESET')
+      if (tokenCalls === 2) return jsonResponse({ error: 'authorization_pending' }, 400)
+      return jsonResponse(SUCCESS.payload)
+    }) as unknown as typeof fetch
+    const client = makeClient(memoryStore(), fetchMock)
+    const login = await client.start()
+    const waiting = login.wait()
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(tokenCalls).toBe(1)
+    // 瞬态失败后间隔 5s + 1s 退避。
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(tokenCalls).toBe(2)
+    await vi.advanceTimersByTimeAsync(5_000)
+    await expect(waiting).resolves.toMatchObject({ accessToken: 'at_123' })
+  })
+
+  it('treats a non-JSON token response as transient', async () => {
+    let tokenCalls = 0
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url === DEVICE_URL) return jsonResponse(DEVICE)
+      tokenCalls += 1
+      if (tokenCalls === 1) return new Response('<html>captive portal</html>', { status: 200 })
+      return jsonResponse(SUCCESS.payload)
+    }) as unknown as typeof fetch
+    const client = makeClient(memoryStore(), fetchMock)
+    const login = await client.start()
+    const waiting = login.wait()
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(6_000)
+    await expect(waiting).resolves.toMatchObject({ accessToken: 'at_123' })
+  })
+
+  it('gives up only after repeated transient polling failures', async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input)
+      if (url === DEVICE_URL) return jsonResponse(DEVICE)
+      throw new Error('ECONNRESET')
+    }) as unknown as typeof fetch
+    const client = makeClient(memoryStore(), fetchMock)
+    const login = await client.start()
+    const waiting = login.wait()
+    const rejection = expect(waiting).rejects.toMatchObject({ code: 'REMOTE_OIDC_NETWORK' })
+    for (let index = 0; index < 8; index += 1) await vi.advanceTimersByTimeAsync(16_000)
+    await rejection
+    expect(client.pending()).toBeNull()
   })
 
   it('fails when the user denies the device', async () => {
