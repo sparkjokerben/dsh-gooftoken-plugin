@@ -64,6 +64,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
     },
     async saveAccount() {},
     async clearAccount() {},
+    async savePrefs() {},
     async clear() {},
   }
   const tunnelText: TunnelFrame[] = []

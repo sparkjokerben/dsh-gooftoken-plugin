@@ -44,10 +44,6 @@ export interface SharedEventsDeps {
 export interface SharedEventsHub {
   /** 共享集合变化时推送给所有已连接客户端。 */
   publish(sessions: readonly string[]): void
-  /** 推送任意事件帧；没有已连接的 WebUI 时返回 false。 */
-  publishEvent(event: Record<string, unknown>): boolean
-  /** 当前是否有 WebUI 连着事件流。 */
-  hasClients(): boolean
   dispose(): void
 }
 
@@ -70,7 +66,7 @@ function frame(payload: Record<string, unknown>): string {
 
 function noopHub(log: Logger, reason: string): SharedEventsHub {
   log.debug(`shared-events: ${reason}`)
-  return { publish() {}, publishEvent: () => false, hasClients: () => false, dispose() {} }
+  return { publish() {}, dispose() {} }
 }
 
 /** 注册 SSE 路由；webServer 不可用时返回空实现。 */
@@ -146,14 +142,6 @@ export function registerSharedEvents(ctx: Context, deps: SharedEventsDeps): Shar
     publish(sessions) {
       if (disposed) return
       for (const res of [...clients]) send(res, { type: 'sessions', sessions })
-    },
-    publishEvent(event) {
-      if (disposed || clients.size === 0) return false
-      for (const res of [...clients]) send(res, event)
-      return true
-    },
-    hasClients() {
-      return !disposed && clients.size > 0
     },
     dispose() {
       if (disposed) return

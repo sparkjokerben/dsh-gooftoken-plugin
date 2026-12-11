@@ -1,21 +1,34 @@
 /**
  * 插件入口与 Host 核心组装（契约 §6.1）：配置解析、凭据、OIDC、隧道、
- * 会话共享桥 / 宿主级 E2EE 桥 / WebUI 桥 / 控制路由的接线，以及 `/gt` 命令状态机。
+ * 会话共享桥 / 宿主级 E2EE 桥 / WebUI 桥 / 控制路由的接线，以及供
+ * 「若智词元」侧栏面板读取的宿主状态与开关。
  */
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { fetchUserInfo } from './account.js'
 import { GOOFTOKEN_SEARCH_MODEL, GOOFTOKEN_SEARCH_PROVIDER } from './constants.js'
 import { autoShareTarget, type AutoShareSession } from './auto-share.js'
-import { registerGoofTokenCommand } from './commands.js'
-import type { RemoteCommandController, RemoteCommandResult, SetupPreviewResult } from './controller.js'
+import type {
+  GoofTokenController,
+  PanelHostState,
+  PanelSession,
+  RemoteCommandResult,
+  SetupPreviewResult,
+  UsageResult,
+} from './controller.js'
 import { DEFAULT_CONFIG, resolveConfig, resolveDomain, type Config, type Logger, type ResolvedConfig } from './config.js'
 import { registerControlRoute } from './control-route.js'
-import { createCredentialStore, type AccountRecord, type CredentialStore, type DeviceIdentity, type Grant } from './credentials.js'
+import {
+  createCredentialStore,
+  type AccountRecord,
+  type CredentialStore,
+  type DeviceIdentity,
+  type Grant,
+  type HostPrefs,
+} from './credentials.js'
 import { generateDeviceKeys, systemRng, type Rng } from './crypto/index.js'
 import { createE2eeBridge, type E2eeBridge } from './e2ee-bridge.js'
 import { loadGrantState, type GrantState } from './grant-state.js'
@@ -23,13 +36,14 @@ import { createOidcClient, type OidcClient, type OidcError, type OidcLogin } fro
 import { shouldOpenHostBrowser } from './login-ui.js'
 import { fetchGatewayModels } from './models.js'
 import { provisionAccount, ProvisionError } from './provision.js'
-import { applySetup, defaultModelSelection, selectionFromIds, SetupError, type ModelSelection, type SetupReport, type SetupTargets } from './setup.js'
+import { applySetup, currentModelIds, defaultModelSelection, selectionFromIds, SetupError, type ModelSelection, type SetupReport, type SetupTargets } from './setup.js'
 import { registerPromptGate } from './prompt-gate.js'
 import { createNotifyBridge, type NotifyBridge } from './notify-bridge.js'
-import { createQuotaClient, createQuotaGatedSessionBridge, type SessionQuota } from './quota.js'
+import { createQuotaClient, createQuotaGatedSessionBridge } from './quota.js'
 import { createSessionBridge, type SessionBridge } from './session-bridge.js'
 import { registerSharedEvents, type SharedEventsHub } from './shared-events.js'
 import { createTunnel, type Tunnel, type TunnelStatus } from './tunnel.js'
+import { fetchGatewayUsage, GatewayUsageError, type GatewayUsage } from './usage.js'
 import type { HelloAckFrame, SessionSummary, StateSyncFrame } from './tunnel-protocol.js'
 import { createWebUiBridge, type WebUiBridge } from './webui-bridge.js'
 import { createWebUiKeyRegistry } from './webui-keys.js'
@@ -38,7 +52,7 @@ export { Config, DEFAULT_CONFIG } from './config.js'
 export type { Logger } from './config.js'
 
 export const name = 'dsh-gooftoken-plugin'
-export const inject = ['agents', 'sessions', 'credentials', 'commands']
+export const inject = ['agents', 'sessions', 'credentials']
 
 const requireFromHere = createRequire(import.meta.url)
 
@@ -54,10 +68,7 @@ function readPluginVersion(): string {
 const PLUGIN_VERSION = readPluginVersion()
 const DSH_VERSION = process.env.DSH_VERSION?.trim() || 'unknown'
 
-type ResumeAction =
-  | { kind: 'session'; sessionId: string }
-  | { kind: 'setup'; keepDefault?: boolean }
-  | { kind: 'connect' }
+type ResumeAction = { kind: 'session'; sessionId: string }
 
 /** 兼容不同 cordis 版本的 ctx.on 签名（与 notify-bridge 一致）。 */
 interface HostContextLike {
@@ -92,11 +103,6 @@ function openExternalUrl(url: string): void {
   } catch {
     // 无桌面环境时忽略，授权 URL 仍会显示在命令结果里。
   }
-}
-
-function formatExpiry(ms: number): string {
-  const iso = new Date(ms).toISOString()
-  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`
 }
 
 function loginInstruction(login: OidcLogin, hasWebUi: boolean): string {
@@ -161,6 +167,34 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   // 会话桥发放、WebUI 桥消费的 WebUI 数据面密钥；仅驻留内存。
   const webuiKeys = createWebUiKeyRegistry()
 
+  // 宿主级开关由侧栏面板维护，持久化在凭据记录里；未写入时沿用 bundle 配置。
+  const configuredPrefs: HostPrefs = {
+    remoteEnabled: true,
+    autoShare: true,
+    notifyOnTurnEnd: resolved.notifyOnTurnEnd,
+    notifyOnApproval: resolved.notifyOnApproval,
+  }
+  let hostPrefs: HostPrefs = { ...configuredPrefs }
+  let prefsLoaded: Promise<void> | null = null
+  function ensurePrefs(): Promise<void> {
+    prefsLoaded ??= store
+      .load()
+      .then((state) => {
+        if (state.prefs) hostPrefs = { ...configuredPrefs, ...state.prefs }
+      })
+      .catch((err: unknown) => {
+        log.warn(`读取宿主远控设置失败: ${messageOf(err)}`)
+      })
+    return prefsLoaded
+  }
+  void ensurePrefs()
+
+  // 查询网关额度需要的 DSH Key 与网关地址；只在宿主内存中缓存，不写日志。
+  const USAGE_KEY_TTL_MS = 5 * 60_000
+  const USAGE_SNAPSHOT_TTL_MS = 30_000
+  let usageKeyCache: { key: string; gatewayBaseUrl: string; at: number } | null = null
+  let usageSnapshot: { usage: GatewayUsage; at: number } | null = null
+
   let disposed = false
   /** 退出登录清理期间暂停隧道重连，避免凭据清理前又重新连上。 */
   let loggingOut = false
@@ -175,12 +209,10 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   let webuiBridge: WebUiBridge | null = null
   let sharedEvents: SharedEventsHub | null = null
   let notifyBridge: NotifyBridge | null = null
-  let helloAck: HelloAckFrame | null = null
   let pendingLogin: OidcLogin | null = null
   /** 最近一次登录失败原因；供 WebUI 弹层展示，重新发起或登录成功时清空。 */
   let loginError: { code: string; message: string } | null = null
   let pendingAction: ResumeAction | null = null
-  let pendingLoginAgent: Agent | undefined
   let loginStart: Promise<OidcLogin> | null = null
   let announcePromise: Promise<void> | null = null
 
@@ -283,6 +315,18 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
+  /** 工作区归档集合；服务不可用时返回空集合，按未归档处理。 */
+  function archivedSessionIds(): Set<string> {
+    try {
+      const registry = ctx.get('workspaceRegistry') as { archivedSessionIds?: readonly unknown[] } | undefined
+      const ids = registry?.archivedSessionIds
+      if (!Array.isArray(ids)) return new Set()
+      return new Set(ids.filter((id): id is string => typeof id === 'string'))
+    } catch {
+      return new Set()
+    }
+  }
+
   function listSessionIds(): string[] {
     const out: string[] = []
     for (const session of listSessions()) {
@@ -364,7 +408,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       log.debug(`读取会话空白状态失败: ${messageOf(err)}`)
     }
 
-    return sessionBridge.shared.map((sessionId) => {
+    const archived = archivedSessionIds()
+    return sessionBridge.shared.filter((sessionId) => !archived.has(sessionId)).map((sessionId) => {
       const session = findSessionIn(sessions, sessionId) as { header?: { cwd?: unknown } } | undefined
       const title = titleOfSession(session) || sessionId
       let status: 'running' | 'idle' = 'idle'
@@ -439,7 +484,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
 
   function handleTunnelStatus(next: TunnelStatus): void {
     if (next === 'online') {
-      helloAck = null
       const announce = (async () => {
         await sendHello()
         await sendStateSyncNow()
@@ -454,7 +498,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
     announcePromise = null
     if (next === 'error' || next === 'offline') {
-      helloAck = null
       log.debug(`tunnel 状态：${next}`)
     }
   }
@@ -465,6 +508,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     // 登录后隧道即保持在线，0 个共享会话也可被小程序发现并打开 WebUI。
     // 登录只由 enableSession / 登录恢复触发，这里不自动发起 OIDC 登录。
     if (disposed || loggingOut) {
+      tunnel.disconnect()
+      return
+    }
+    await ensurePrefs()
+    if (!hostPrefs.remoteEnabled) {
       tunnel.disconnect()
       return
     }
@@ -501,9 +549,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
 
   // ---- 新会话自动共享 ---------------------------------------------------
 
-  /** 新建会话自动加入共享集合；未登录或正在退出时不共享。 */
+  /** 新建会话自动加入共享集合；未登录、远控关闭或自动共享关闭时不共享。 */
   async function autoShareSession(sessionId: string): Promise<void> {
     if (disposed || loggingOut) return
+    await ensurePrefs()
+    if (!hostPrefs.remoteEnabled || !hostPrefs.autoShare) return
     if (!sessionBridge || sessionBridge.isShared(sessionId)) return
     const lookup = await validGrant()
     if (lookup.kind !== 'ok') return
@@ -548,17 +598,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
 
   // ---- 账号 / 登录 / 一键配置 ------------------------------------------
 
-  function agentFor(sessionId?: string): Agent | undefined {
-    const id = typeof sessionId === 'string' ? sessionId.trim() : ''
-    if (!id) return undefined
-    try {
-      const agents = ctx.get('agents') as { get?: (key: string) => Agent | undefined } | undefined
-      return agents?.get?.(id)
-    } catch {
-      return undefined
-    }
-  }
-
   function setupReportText(report: SetupReport): string {
     const lines: string[] = []
     if (!report.targets.models) lines.push('模型：本次未配置。')
@@ -570,7 +609,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     if (report.modelsConfigured) {
       lines.push(report.defaultModel ? `默认模型：${report.defaultModel}` : '默认模型：保持原选择。')
     }
-    if (report.modelsConfigured && report.fallback) lines.push('提示：没有可用的 Web UI，已按标准档位导入；可在 Web UI 的 /gt 菜单重新选择。')
+    if (report.modelsConfigured && report.fallback) lines.push('提示：没有可用的 Web UI，已按标准档位导入；可在「若智词元」面板重新选择。')
     for (const note of report.notes) lines.push(`注意：${note}`)
     return lines.join('\n')
   }
@@ -597,7 +636,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   function setupFailureText(error: unknown, manual: boolean): string {
     if (error instanceof ProvisionError) {
       const hint = error.code === 'PROVISION_UNSUPPORTED'
-        ? '\n可改用 /gt 菜单「手动配置 AI API Key」。'
+        ? '\n可改用面板里的「手动填写 AI API Key」。'
         : ''
       return `${error.message}${hint}`
     }
@@ -611,7 +650,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       throw new SetupError('SETUP_OFFLINE', '网络异常，暂时无法刷新登录状态，请稍后重试。')
     }
     if (lookup.kind === 'invalid') {
-      throw new SetupError('SETUP_UNAVAILABLE', '需要先登录 GoofToken，请先执行 /gt login。')
+      throw new SetupError('SETUP_UNAVAILABLE', '需要先登录 GoofToken，请在「若智词元」面板登录。')
     }
     const grant = lookup.grant
     const provisioned = await provisionWithRetry(grant)
@@ -629,6 +668,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       key: provisioned.apiKey.value,
       account: {
         userId: provisioned.account.userId,
+        sub: info?.sub,
+        picture: info?.picture,
         email: provisioned.account.email || info?.email,
         name: provisioned.account.name || info?.name,
         tierCode: provisioned.account.tierCode,
@@ -677,7 +718,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   async function setupPreview(apiKey?: string): Promise<SetupPreviewResult> {
     try {
       const catalog = apiKey === undefined ? await loadAutoCatalog() : await loadManualCatalog(apiKey)
-      const selection = defaultModelSelection(catalog.models, resolved)
+      // 优先回显 DSH 里当前 provider 已写入的调用 ID；目录变化时再退回推荐档位。
+      const available = new Set(catalog.models.map(model => model.id))
+      const configured = currentModelIds(ctx).filter(id => available.has(id))
+      const current = configured.length > 0 ? selectionFromIds(catalog.models, configured, resolved) : null
+      const fallback = defaultModelSelection(catalog.models, resolved)
       return {
         kind: 'success',
         preview: {
@@ -689,7 +734,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
             displayName: model.displayName,
             vendor: model.vendor,
           })),
-          defaultIds: selection.ids,
+          defaultIds: current?.ids ?? fallback.ids,
         },
       }
     } catch (error) {
@@ -697,7 +742,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 应用弹层选中的调用 ID；重新拉取目录，防止用过期快照写配置。 */
+  /** 应用面板选中的调用 ID；重新拉取目录，防止用过期快照写配置。 */
   async function setupApply(
     ids: readonly string[],
     apiKey?: string,
@@ -709,60 +754,17 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       let selection: ModelSelection | undefined
       if (targets.models) {
         selection = selectionFromIds(catalog.models, ids, resolved) ?? undefined
-        if (!selection) return failure('模型目录已变化，请重新打开配置弹层选择。')
+        if (!selection) return failure('模型目录已变化，请重新打开配置面板选择。')
       }
-      return await applyCatalog(catalog, targets, keepDefault, selection)
+      const result = await applyCatalog(catalog, targets, keepDefault, selection)
+      if (result.kind === 'success') usageSnapshot = null
+      return result
     } catch (error) {
       return failure(setupFailureText(error, apiKey !== undefined))
     }
   }
 
-  async function setupCommand(sessionId?: string, keepDefault = false): Promise<RemoteCommandResult> {
-    const lookup = await validGrant()
-    if (lookup.kind === 'unreachable') {
-      return failure('网络异常，暂时无法刷新登录状态，请稍后重试。')
-    }
-    if (lookup.kind === 'invalid') {
-      const login = await startLogin({ kind: 'setup', keepDefault }, agentFor(sessionId))
-      return success(`需要先登录 GoofToken。\n${loginInstruction(login, hasWebUi)}`)
-    }
-    // WebUI 在线时由弹层完成模型/搜索配置交互，命令只负责把弹层叫起来。
-    if (sharedEvents?.publishEvent({ type: 'setup', sessionId: sessionId ?? '', keepDefault })) {
-      return success('已在 Web 界面打开配置弹层，请选择要配置的项（模型和/或网页搜索）。')
-    }
-    try {
-      const catalog = await loadAutoCatalog()
-      return await applyCatalog(catalog, { models: true, search: true }, keepDefault, defaultModelSelection(catalog.models, resolved))
-    } catch (error) {
-      return failure(setupFailureText(error, false))
-    }
-  }
-
-  async function manualSetupCommand(apiKey: string, _sessionId?: string, keepDefault = false): Promise<RemoteCommandResult> {
-    try {
-      const catalog = await loadManualCatalog(apiKey)
-      return await applyCatalog(catalog, { models: true, search: true }, keepDefault, defaultModelSelection(catalog.models, resolved))
-    } catch (error) {
-      return failure(setupFailureText(error, true))
-    }
-  }
-
-  async function askSetupAfterLogin(agent?: Agent): Promise<void> {
-    // WebUI 在线时直接弹模型选择层；没有浏览器时只提示，不擅自改配置。
-    if (sharedEvents?.publishEvent({ type: 'setup', sessionId: agent?.id ?? '', keepDefault: false })) return
-    log.info('已登录 GoofToken；运行 /gt setup 配置模型与搜索。')
-  }
-
-  async function setupAfterLogin(agent?: Agent, keepDefault = false): Promise<void> {
-    try {
-      const result = await setupCommand(agent?.id, keepDefault)
-      log.info(result.text)
-    } catch (error) {
-      log.warn(`登录后自动配置失败：${messageOf(error)}`)
-    }
-  }
-
-  async function resumeAction(action: ResumeAction | null, agent?: Agent): Promise<void> {
+  async function resumeAction(action: ResumeAction | null): Promise<void> {
     if (action?.kind === 'session') {
       if (sessionBridge) {
         const result = await enableSession(action.sessionId, true)
@@ -771,16 +773,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       await syncTunnel()
       return
     }
-    if (action?.kind === 'setup') {
-      await syncTunnel()
-      await setupAfterLogin(agent, action.keepDefault === true)
-      return
-    }
     await syncTunnel()
-    if (action === null) await askSetupAfterLogin(agent)
+    if (action === null) log.info('已登录 GoofToken；可在「若智词元」面板配置模型与搜索。')
   }
 
-  /** 登录失败统一记录，供 `/gt status` 与 WebUI 弹层展示。 */
+  /** 登录失败统一记录，供面板登录卡片展示。 */
   function recordLoginFailure(err: unknown): void {
     const code = (err as Partial<OidcError> | undefined)?.code ?? 'REMOTE_OIDC_FAILED'
     if (code === 'REMOTE_OIDC_CANCELLED') {
@@ -791,11 +788,10 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     log.warn(loginError.message)
   }
 
-  async function startLogin(action: ResumeAction | null, agent?: Agent): Promise<OidcLogin> {
+  async function startLogin(action: ResumeAction | null): Promise<OidcLogin> {
     if (disposed) throw new Error('dsh-gooftoken-plugin 已卸载')
     loginError = null
     if (action) pendingAction = action
-    if (agent) pendingLoginAgent = agent
     if (pendingLogin) return pendingLogin
     if (loginStart) return loginStart
 
@@ -815,16 +811,17 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
           async (grant) => {
             pendingLogin = null
             const resume = pendingAction
-            const loginAgent = pendingLoginAgent
             pendingAction = null
-            pendingLoginAgent = undefined
             loginError = null
+            usageSnapshot = null
             log.info('OIDC 登录成功')
             try {
               const info = await fetchUserInfo(grant)
               const current = await store.load()
               await store.saveAccount({
                 ...current.account,
+                sub: info.sub ?? current.account?.sub,
+                picture: info.picture ?? current.account?.picture,
                 email: info.email ?? current.account?.email,
                 name: info.name ?? info.preferredUsername ?? current.account?.name,
               })
@@ -832,7 +829,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
               log.debug(`读取 GoofToken 账号信息失败：${messageOf(err)}`)
             }
             try {
-              await resumeAction(resume, loginAgent)
+              await resumeAction(resume)
             } catch (err) {
               log.warn(`登录后恢复远控失败：${messageOf(err)}`)
             }
@@ -841,7 +838,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
           (err: unknown) => {
             pendingLogin = null
             pendingAction = null
-            pendingLoginAgent = undefined
             recordLoginFailure(err)
             throw err
           },
@@ -859,17 +855,21 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
 
   async function enableSession(sessionId: string, enabled: boolean): Promise<RemoteCommandResult> {
     if (!sessionBridge) return failure('会话桥尚未初始化，请稍后重试。')
+    await ensurePrefs()
     if (!enabled) {
       const result = await sessionBridge.toggle(sessionId, false)
       await syncTunnel()
       return result.ok ? success('已关闭当前会话的远控。') : failure(`关闭会话远控失败：${result.error ?? 'unknown error'}`)
+    }
+    if (!hostPrefs.remoteEnabled) {
+      return failure('宿主远控已关闭，请先在「若智词元」面板打开远控总开关。')
     }
     const lookup = await validGrant()
     if (lookup.kind === 'unreachable') {
       return failure('网络异常，暂时无法确认登录状态，请稍后重试。')
     }
     if (lookup.kind === 'invalid') {
-      const login = await startLogin({ kind: 'session', sessionId }, agentFor(sessionId))
+      const login = await startLogin({ kind: 'session', sessionId })
       return success(loginInstruction(login, hasWebUi))
     }
     const result = await sessionBridge.toggle(sessionId, true)
@@ -882,25 +882,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return success('已开启会话远控。手机端首次连接会在宿主 WebUI 弹出配对确认，核对安全码后允许即可。')
   }
 
-  async function approveClient(safetyNumber: string): Promise<RemoteCommandResult> {
-    if (!e2eeBridge) return failure('E2EE 桥尚未初始化，请稍后重试。')
-    const value = typeof safetyNumber === 'string' ? safetyNumber.trim() : ''
-    if (!value) return failure('缺少安全码。')
-    const result = await e2eeBridge.approve(value)
-    if (!result.ok) return failure(`批准客户端失败：${result.error ?? 'unknown error'}`)
-    return success(`已批准 ${result.approved} 个客户端。`)
-  }
-
-  async function resetClient(value: string): Promise<RemoteCommandResult> {
-    if (!e2eeBridge) return failure('E2EE 桥尚未初始化，请稍后重试。')
-    const target = typeof value === 'string' ? value.trim() : ''
-    if (!target) return failure('缺少 clientId 或安全码。')
-    const result = await e2eeBridge.reset(target)
-    if (!result.ok) return failure(`重置客户端失败：${result.error ?? 'unknown error'}`)
-    return success(`已清理 ${result.reset} 条客户端密钥/待批准记录。`)
-  }
-
-  /** Structured account/setup state shared by the control route and status text. */
+  /** 面板读取的账号状态；登录挑战随账号一起返回，登录完成前持续可读。 */
   async function accountState(): Promise<Record<string, unknown>> {
     const state = await store.load()
     const account = state.account
@@ -910,6 +892,16 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       loginExpiresAt: pendingLogin?.expiresAt ?? 0,
       loginError: loginError?.message ?? '',
       loginErrorCode: loginError?.code ?? '',
+      login: pendingLogin
+        ? {
+            authorizationUrl: pendingLogin.authorizationUrl,
+            userCode: pendingLogin.userCode,
+            expiresAt: pendingLogin.expiresAt,
+          }
+        : null,
+      userId: account?.userId ?? 0,
+      sub: account?.sub ?? '',
+      picture: account?.picture ?? '',
       email: account?.email ?? '',
       name: account?.name ?? '',
       tierCode: account?.tierCode ?? '',
@@ -926,81 +918,134 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 状态里的配额优先现取；查询失败回退到隧道 hello.ack。 */
-  async function statusQuota(): Promise<SessionQuota | null> {
+  /** 取（并缓存）查询网关额度所需的 DSH Key 与网关地址；Key 只驻留宿主内存。 */
+  async function usageCredentials(grant: Grant): Promise<{ key: string; gatewayBaseUrl: string }> {
+    if (usageKeyCache && Date.now() - usageKeyCache.at < USAGE_KEY_TTL_MS) {
+      return { key: usageKeyCache.key, gatewayBaseUrl: usageKeyCache.gatewayBaseUrl }
+    }
+    const provisioned = await provisionWithRetry(grant)
+    usageKeyCache = {
+      key: provisioned.apiKey.value,
+      gatewayBaseUrl: provisioned.gatewayBaseUrl,
+      at: Date.now(),
+    }
+    return { key: usageKeyCache.key, gatewayBaseUrl: usageKeyCache.gatewayBaseUrl }
+  }
+
+  /** 网关额度：订阅套餐与按量余额；30 秒内复用快照，避免面板轮询打爆接口。 */
+  async function usageState(): Promise<UsageResult> {
+    if (usageSnapshot && Date.now() - usageSnapshot.at < USAGE_SNAPSHOT_TTL_MS) {
+      return { kind: 'success', usage: usageSnapshot.usage }
+    }
     try {
-      return await quotaClient.load()
+      const lookup = await validGrant()
+      if (lookup.kind === 'unreachable') {
+        return { kind: 'error', text: '网络异常，暂时无法刷新登录状态，请稍后重试。' }
+      }
+      if (lookup.kind === 'invalid') {
+        return { kind: 'error', text: '需要先登录 GoofToken，请在「若智词元」面板登录。' }
+      }
+      const source = await usageCredentials(lookup.grant)
+      const usage = await fetchGatewayUsage(source.gatewayBaseUrl, source.key)
+      usageSnapshot = { usage, at: Date.now() }
+      return { kind: 'success', usage }
+    } catch (error) {
+      log.debug(`查询 GoofToken 网关额度失败: ${messageOf(error)}`)
+      if (error instanceof GatewayUsageError || error instanceof ProvisionError) {
+        return { kind: 'error', text: error.message }
+      }
+      return { kind: 'error', text: `查询 GoofToken 额度失败：${messageOf(error)}` }
+    }
+  }
+
+  /** 面板远控区块的会话列表：标题、共享状态与运行状态。 */
+  async function panelSessions(): Promise<PanelSession[]> {
+    let agents: { turnBoundaryOf?: (session: unknown) => { openTurnStartSeq?: unknown } | undefined } | undefined
+    try {
+      agents = ctx.get('agents') as typeof agents
+    } catch {
+      agents = undefined
+    }
+    const archived = archivedSessionIds()
+    const out: PanelSession[] = []
+    for (const session of listSessions().slice(0, 100)) {
+      const record = session as {
+        id?: unknown
+        header?: { origin?: unknown; delegationDepth?: unknown }
+      } | undefined
+      const id = typeof record?.id === 'string' ? record.id.trim() : ''
+      if (!id) continue
+      // 子代理会话不进入共享列表；面板只管理用户可见的顶层会话。
+      if (record?.header?.origin === 'subagent') continue
+      if (typeof record?.header?.delegationDepth === 'number' && record.header.delegationDepth > 0) continue
+      if (archived.has(id)) continue
+      let running = false
+      try {
+        const boundary = agents?.turnBoundaryOf?.(session)
+        running = boundary?.openTurnStartSeq !== null && boundary?.openTurnStartSeq !== undefined
+      } catch {
+        // 会话不在 agent 注册表中时按 idle 处理。
+      }
+      out.push({ id, title: titleOfSession(session) || id, shared: sessionBridge?.isShared(id) ?? false, running })
+    }
+    return out
+  }
+
+  async function panelHostState(): Promise<PanelHostState> {
+    await ensurePrefs()
+    return {
+      prefs: { ...hostPrefs },
+      tunnelStatus: tunnel.status,
+      hostName: await displayName(),
+      sessions: await panelSessions(),
+      version: { plugin: PLUGIN_VERSION, dsh: DSH_VERSION },
+    }
+  }
+
+  /** 合并并持久化宿主开关；远控总开关变化时立即断开或重建隧道。 */
+  async function saveHostPrefs(patch: Partial<HostPrefs>): Promise<RemoteCommandResult> {
+    await ensurePrefs()
+    const next: HostPrefs = { ...hostPrefs }
+    for (const key of Object.keys(patch) as Array<keyof HostPrefs>) {
+      const value = patch[key]
+      if (typeof value === 'boolean') next[key] = value
+    }
+    const remoteChanged = next.remoteEnabled !== hostPrefs.remoteEnabled
+    try {
+      await store.savePrefs(next)
     } catch (err) {
-      log.debug(`查询远控会话配额失败: ${messageOf(err)}`)
-      return helloAck
-        ? { tierCode: helloAck.tierCode, maxSessions: helloAck.maxSessions, usedSessions: helloAck.usedSessions }
-        : null
+      return failure(`保存宿主设置失败：${messageOf(err)}`)
     }
+    hostPrefs = next
+    if (remoteChanged) {
+      if (next.remoteEnabled) requestSync()
+      else {
+        webuiBridge?.stopAll()
+        tunnel.disconnect()
+      }
+    }
+    if (!remoteChanged) return success('已更新宿主远控设置。')
+    return success(next.remoteEnabled ? '已开启宿主远控，隧道正在重连。' : '已关闭宿主远控，隧道已断开。')
   }
 
-  async function statusReport(): Promise<RemoteCommandResult> {
-    const state = await store.load()
-    const lines: string[] = []
-    if (state.grant) {
-      const expired = state.grant.expiresAt <= Date.now()
-      const who = state.account?.email || state.account?.name || ''
-      lines.push(
-        `登录：已登录${who ? `（${who}）` : ''}（节点 ${state.grant.nodeId}，令牌${expired ? '已过期' : `至 ${formatExpiry(state.grant.expiresAt)}`}）`,
-      )
-    } else {
-      lines.push(`登录：未登录${loginError ? `（上次登录失败：${loginError.message}）` : ''}（执行 /gt login 或 /gt setup）`)
-    }
-    if (state.account?.configuredAt) {
-      lines.push(`一键配置：${state.account.providerId ?? 'gooftoken'} / 默认模型 ${state.account.model || '未设置'} / 搜索 ${state.account.searchConfigured ? '已配置' : '未配置'}`)
-    } else {
-      lines.push('一键配置：未配置（执行 /gt setup）')
-    }
-    lines.push(`隧道：${tunnel.status}`)
-    lines.push(`宿主标题：${await displayName()}`)
-    const quota = await statusQuota()
-    if (quota) lines.push(`配额：档位 ${quota.tierCode}，共享会话 ${quota.usedSessions}/${quota.maxSessions}`)
-    const shared = sessionBridge?.shared ?? []
-    const summaries = await sessionSummaries()
-    const started = summaries.filter((summary) => summary.blank !== true).length
-    const blank = shared.length - started
-    lines.push(`共享会话：${shared.length}${blank > 0 ? `（已开始 ${started}，空白 ${blank} 不计额度）` : ''}`)
-    if (shared.length > 0) lines.push(`  ${shared.slice(0, 10).join(', ')}${shared.length > 10 ? ` 等 ${shared.length} 个` : ''}`)
-    // 安全码按客户端列出，与会话无关：同一客户端访问该宿主的任何共享会话都只配对一次。
-    const safety = e2eeBridge?.safetyNumbers() ?? []
-    if (safety.length === 1) lines.push(`安全码：${safety[0].safetyNumber}（客户端 ${safety[0].clientId.slice(0, 12)}…）`)
-    else {
-      safety.forEach((entry, index) => {
-        lines.push(`安全码（客户端 ${index + 1}）：${entry.safetyNumber} · ${entry.clientId.slice(0, 12)}…`)
-      })
-    }
-    const pending = e2eeBridge?.pendingApprovals() ?? []
-    if (pending.length > 0) {
-      lines.push(`待批准客户端：${pending.length}（宿主 WebUI 弹窗确认；也可用 /gt remote approve <安全码>）`)
-      for (const entry of pending.slice(0, 5)) {
-        lines.push(`  安全码 ${entry.safetyNumber}（客户端 ${entry.clientId.slice(0, 12)}…）`)
-      }
-      if (pending.length > 5) lines.push(`  另有 ${pending.length - 5} 个待批准客户端`)
-    }
-    const clients = e2eeBridge?.clients() ?? []
-    if (clients.length > 0) {
-      lines.push(`远控客户端：${clients.length}（重新配对：/gt remote 菜单「重置客户端密钥」）`)
-      for (const entry of clients.slice(0, 5)) {
-        const label = entry.pending ? '待批准' : '已连接'
-        lines.push(`  ${label} ${entry.clientId.slice(0, 12)}… 安全码 ${entry.safetyNumber}`)
-      }
-      if (clients.length > 5) lines.push(`  另有 ${clients.length - 5} 个客户端`)
-    }
-    if (pendingLogin) lines.push(`待完成登录：${pendingLogin.authorizationUrl}（验证码 ${pendingLogin.userCode}）`)
-    return success(lines.join('\n'))
-  }
-
-  async function loginCommand(sessionId?: string): Promise<RemoteCommandResult> {
+  async function loginCommand(): Promise<RemoteCommandResult> {
     if (pendingLogin) return success(loginInstruction(pendingLogin, hasWebUi))
-    const login = await startLogin(null, agentFor(sessionId))
+    const login = await startLogin(null)
     return success(loginInstruction(login, hasWebUi))
   }
 
+  async function cancelLoginCommand(): Promise<RemoteCommandResult> {
+    if (!pendingLogin) return success('当前没有等待确认的登录。')
+    pendingLogin.cancel('panel')
+    pendingLogin = null
+    pendingAction = null
+    loginError = null
+    return success('已取消登录。')
+  }
+
   async function logoutCommand(): Promise<RemoteCommandResult> {
+    usageKeyCache = null
+    usageSnapshot = null
     // 退出过程中暂停隧道重连，避免清理凭据期间又被 state.sync 拉起。
     loggingOut = true
     const state = await store.load()
@@ -1008,29 +1053,25 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     pendingLogin = null
     loginError = null
     pendingAction = null
-    pendingLoginAgent = undefined
     if (state.grant) await oidc.revoke(state.grant)
     if (sessionBridge) await sessionBridge.stopAll()
     e2eeBridge?.dropAll()
     webuiBridge?.stopAll()
     tunnel.disconnect()
     await store.clear()
+    // 宿主开关属于本机设置，退出登录不应把它们重置为默认值。
+    try {
+      await store.savePrefs(hostPrefs)
+    } catch (err) {
+      log.warn(`退出登录后保存宿主设置失败: ${messageOf(err)}`)
+    }
     loggingOut = false
-    helloAck = null
     return success('已退出登录并清理本机远控凭据。')
   }
 
-  /** `/gt remote name`：查看或自定义宿主在小程序列表里的标题。 */
+  /** 查看或自定义宿主在小程序列表里的标题。 */
   async function renameHost(value?: string): Promise<RemoteCommandResult> {
-    if (value === undefined) {
-      return success(
-        [
-          `当前宿主标题：「${await displayName()}」`,
-          '修改：/gt remote name <标题>',
-          '恢复默认：/gt remote name reset',
-        ].join('\n'),
-      )
-    }
+    if (value === undefined) return success(`当前宿主标题：「${await displayName()}」`)
     const text = value.trim().replace(/\s+/g, ' ')
     if (!text) return failure('标题不能为空。')
     if ([...text].length > 32) return failure('标题最多 32 个字符。')
@@ -1044,20 +1085,18 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return success(`已更新宿主标题为「${text}」，手机端列表会立即同步。`)
   }
 
-  const controller: RemoteCommandController = {
+  const controller: GoofTokenController = {
     session: enableSession,
-    status: statusReport,
     account: accountState,
     login: loginCommand,
-    setup: setupCommand,
+    cancelLogin: cancelLoginCommand,
     setupPreview,
     setupApply,
-    manualSetup: manualSetupCommand,
     logout: logoutCommand,
-    approve: approveClient,
-    reset: resetClient,
     name: renameHost,
-    hostName: displayName,
+    host: panelHostState,
+    savePrefs: saveHostPrefs,
+    usage: usageState,
   }
 
   // ---- 桥接与消息路由 ---------------------------------------------------
@@ -1089,7 +1128,15 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     keys: webuiKeys,
   })
   notifyBridge = createNotifyBridge(ctx, {
-    config: resolved,
+    // 通知开关由面板维护；getter 让桥在每次事件时读取最新值。
+    config: {
+      get notifyOnTurnEnd() {
+        return hostPrefs.notifyOnTurnEnd
+      },
+      get notifyOnApproval() {
+        return hostPrefs.notifyOnApproval
+      },
+    },
     log,
     tunnel,
     isShared: (sessionId) => sessionBridge?.isShared(sessionId) ?? false,
@@ -1159,7 +1206,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       if (frame.t === 'pong') return
       if (frame.t === 'hello.ack') {
         const ack = frame as HelloAckFrame
-        helloAck = ack
         log.info(
           `隧道已就绪：档位 ${String(ack.tierCode ?? '?')}，共享会话 ${String(ack.usedSessions ?? '?')}/${String(ack.maxSessions ?? '?')}`,
         )
@@ -1275,8 +1321,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       return () => undefined
     }
   })
-
-  ctx.effect(() => registerGoofTokenCommand(ctx, controller, log))
 
   log.info(`dsh-gooftoken-plugin 已加载：issuer=${resolved.issuerUrl} relay=${resolved.relayUrl}`)
   // 已有 grant 的宿主在插件加载后立即上线；0 个共享会话也保持隧道在线。

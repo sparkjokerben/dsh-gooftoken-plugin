@@ -142,7 +142,7 @@ export async function provisionAccount(
     throw new ProvisionError('PROVISION_UNSUPPORTED', '当前 GoofToken 服务端未启用一键配置接口，请手动填写 AI API Key。', { status: 404 })
   }
   if (response.status === 401) {
-    throw new ProvisionError('PROVISION_UNAUTHORIZED', '登录已失效，请重新 /gt login 后再试。', { status: 401 })
+    throw new ProvisionError('PROVISION_UNAUTHORIZED', '登录已失效，请在「若智词元」面板重新登录后再试。', { status: 401 })
   }
   if (response.status === 429) {
     throw new ProvisionError('PROVISION_RATE_LIMITED', '一键配置请求过于频繁，请稍后再试。', { status: 429 })

@@ -320,7 +320,7 @@ export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
       })
       deps.log.warn(
         `e2ee-bridge: 客户端 ${clientId} 首次连接宿主，等待宿主弹窗批准；` +
-          `也可运行 /gt remote approve ${probe.session.safetyNumber}`,
+          `也可在「若智词元」面板批准安全码 ${probe.session.safetyNumber}`,
       )
       return
     }

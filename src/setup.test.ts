@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { AccountRecord, CredentialStore, PersistedState } from './credentials'
 import type { GatewayModel } from './models'
-import { applySetup, defaultModelSelection, modelInput, modelReasoningEfforts, selectionFromIds } from './setup'
+import { applySetup, currentModelIds, defaultModelSelection, modelInput, modelReasoningEfforts, selectionFromIds } from './setup'
 import { TEST_CONFIG } from './test-config'
 
 const LOG = { debug: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined }
@@ -13,13 +13,12 @@ const MODELS: GatewayModel[] = [
   {
     id: 'deepseek-v4-pro-standard', baseModel: 'deepseek-v4-pro', grade: 2, gradeSuffix: '-standard',
     displayName: 'DeepSeek V4 Pro', vendor: 'deepseek',
-    capabilities: { supports_reasoning: true, supports_vision: false, reasoning_effort_levels: ['low', 'high'] },
+    capabilities: { supports_vision: false },
   },
   { id: 'deepseek-v4-pro-max', baseModel: 'deepseek-v4-pro', grade: 4, gradeSuffix: '-max', displayName: 'DeepSeek V4 Pro', vendor: 'deepseek' },
   {
     id: 'claude-sonnet-standard', baseModel: 'claude-sonnet', grade: 2, gradeSuffix: '-standard',
     displayName: 'Claude Sonnet', vendor: 'anthropic',
-    capabilities: { supports_reasoning: true },
     modalities: { input: ['text', 'image'] },
   },
 ]
@@ -46,25 +45,61 @@ function storeWith(account?: AccountRecord): CredentialStore & { saved?: Account
       store.saved = structuredClone(account)
     },
     async clearAccount() {},
+    async savePrefs() {},
     async clear() {},
   }
   return store
 }
 
+describe('current provider models', () => {
+  it('reads the configured callable ids from the effective provider config', () => {
+    const ctx = ctxWith({
+      settings: {
+        describe: () => [{
+          ns: 'llm-pi-ai',
+          revision: 3,
+          value: {
+            providers: {
+              gooftoken: { models: [{ id: 'deepseek-v4-pro-standard' }, { id: 'deepseek-v4-pro-max' }, { name: 'ignored' }] },
+            },
+          },
+        }],
+      },
+    })
+    expect(currentModelIds(ctx)).toEqual(['deepseek-v4-pro-standard', 'deepseek-v4-pro-max'])
+  })
+
+  it('returns no ids without a settings service or provider entry', () => {
+    expect(currentModelIds(ctxWith({}))).toEqual([])
+    expect(currentModelIds(ctxWith({ settings: { describe: () => [] } }))).toEqual([])
+  })
+})
+
 describe('model capabilities', () => {
-  it('maps vision and reasoning capabilities into DSH model fields', () => {
+  it('maps vision capabilities into DSH model input', () => {
     expect(modelInput({ capabilities: { supports_vision: true } })).toEqual(['text', 'image'])
     expect(modelInput({ capabilities: { supports_vision: false } })).toEqual(['text'])
     expect(modelInput({ modalities: { input: ['text', 'image'] } })).toEqual(['text', 'image'])
     expect(modelInput({})).toBeUndefined()
+  })
 
-    expect(modelReasoningEfforts({ capabilities: { supports_reasoning: false } })).toBe(false)
-    expect(modelReasoningEfforts({ capabilities: { reasoning_effort_levels: ['low', 'high'] } })).toEqual({
-      off: null, low: 'low', high: 'high',
+  it('maps reasoning efforts from the base model family', () => {
+    expect(modelReasoningEfforts({ baseModel: '  DeepSeek-V4-Pro ' })).toEqual({
+      off: null, low: 'low', high: 'high', max: 'max',
     })
-    expect(modelReasoningEfforts({ capabilities: { reasoning_effort_levels_supported: true } })).toEqual({
+    expect(modelReasoningEfforts({ baseModel: 'claude-sonnet' })).toEqual({
+      off: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
+    })
+    expect(modelReasoningEfforts({ baseModel: 'gemini-3-pro' })).toEqual({
       off: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh',
     })
+    expect(modelReasoningEfforts({ baseModel: 'gpt-5-codex' })).toEqual({
+      off: null, minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
+    })
+    expect(modelReasoningEfforts({ baseModel: 'gpt-image-1' })).toBe(false)
+    expect(modelReasoningEfforts({ baseModel: 'grok-imagine-image' })).toBe(false)
+    expect(modelReasoningEfforts({ baseModel: 'gemini-3.1-flash-image' })).toBe(false)
+    expect(modelReasoningEfforts({ baseModel: 'unknown-model' })).toBeUndefined()
   })
 })
 
@@ -148,13 +183,11 @@ describe('applySetup', () => {
     expect(provider.apiKeyEnv).toBe('GOOFTOKEN_API_KEY')
     expect(provider.baseURL).toBe('https://code.gooftoken.cloud')
     expect(provider.models.map((model: any) => model.id)).toEqual(['deepseek-v4-pro-standard', 'claude-sonnet-standard'])
-    expect(provider.models[0]).toMatchObject({
-      input: ['text'],
-      reasoningEfforts: { off: null, low: 'low', high: 'high' },
-    })
-    expect(provider.models[1]).toMatchObject({
-      input: ['text', 'image'],
-      reasoningEfforts: { off: null, low: 'low', medium: 'medium', high: 'high' },
+    expect(provider.models[0]).toMatchObject({ input: ['text'] })
+    expect(provider.models[0].reasoningEfforts).toEqual({ off: null, low: 'low', high: 'high', max: 'max' })
+    expect(provider.models[1]).toMatchObject({ input: ['text', 'image'] })
+    expect(provider.models[1].reasoningEfforts).toEqual({
+      off: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
     })
     expect(harnessed.mutations.find(entry => entry.ns === 'web')?.ops[0]).toMatchObject({
       op: 'set', path: ['searchProvider'], value: 'deepseek-official',

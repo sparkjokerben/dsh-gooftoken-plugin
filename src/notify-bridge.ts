@@ -11,7 +11,7 @@ import type { Tunnel } from './tunnel.js'
 import type { NotifyKind } from './tunnel-protocol.js'
 
 export interface NotifyBridgeDeps {
-  config: ResolvedConfig
+  config: Pick<ResolvedConfig, 'notifyOnTurnEnd' | 'notifyOnApproval'>
   log: Logger
   tunnel: Tunnel
   isShared(sessionId: string): boolean

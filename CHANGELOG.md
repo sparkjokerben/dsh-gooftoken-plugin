@@ -1,3 +1,42 @@
+## 1.2.0 (2026-12-11)
+
+### 🚀 Features
+
+- **dsh-gooftoken-plugin:** Gemini 思考档位支持 xhigh ([2344e5d7d8](https://github.com/sparkjokerben/gooftoken/commit/2344e5d7d8))
+- **dsh-gooftoken-plugin:** 思考档位改为插件内置模型族映射 ([8320fc9c3c](https://github.com/sparkjokerben/gooftoken/commit/8320fc9c3c))
+- **plugin:** 图标改用圆角矢量版本 ([8141558062](https://github.com/sparkjokerben/gooftoken/commit/8141558062))
+- **plugin:** 图标改用 SVG 源并新增主题色线稿 ([85e582d99e](https://github.com/sparkjokerben/gooftoken/commit/85e582d99e))
+- **plugin:** 使用 GoofToken 品牌图标 ([d8d8426dc5](https://github.com/sparkjokerben/gooftoken/commit/d8d8426dc5))
+- **plugin:** 额度块对齐主站布局 ([b425e6113d](https://github.com/sparkjokerben/gooftoken/commit/b425e6113d))
+- ⚠️  **plugin:** 额度改读网关并回显模型配置 ([cccc8c76fa](https://github.com/sparkjokerben/gooftoken/commit/cccc8c76fa))
+- **client:** 搜索服务支持手动 Key ([c71652c5be](https://github.com/sparkjokerben/gooftoken/commit/c71652c5be))
+- ⚠️  **client:** 新增「若智词元」侧栏面板 ([a8de164a6a](https://github.com/sparkjokerben/gooftoken/commit/a8de164a6a))
+- ⚠️  **plugin:** 用面板控制路由替换 /gt 命令 ([7682d1a951](https://github.com/sparkjokerben/gooftoken/commit/7682d1a951))
+- **plugin:** 持久化宿主级远控开关 ([5b83dcdbea](https://github.com/sparkjokerben/gooftoken/commit/5b83dcdbea))
+
+### 🩹 Fixes
+
+- **plugin:** 对齐侧栏图标槽位 ([9d33ecb3c3](https://github.com/sparkjokerben/gooftoken/commit/9d33ecb3c3))
+- **plugin:** 侧栏线稿改为细线描边 ([91dcb0d2c1](https://github.com/sparkjokerben/gooftoken/commit/91dcb0d2c1))
+- **plugin:** 额度窗口改为按系统时区显示 ([1bd92b77c3](https://github.com/sparkjokerben/gooftoken/commit/1bd92b77c3))
+- **client:** 远控关闭时仍可取消会话共享 ([60d5c23f36](https://github.com/sparkjokerben/gooftoken/commit/60d5c23f36))
+- **client:** 面板动作后只刷新一次状态 ([1b4ab7c7e7](https://github.com/sparkjokerben/gooftoken/commit/1b4ab7c7e7))
+- **client:** 面板字段不再用 label 包裹按钮 ([992e2bbfd4](https://github.com/sparkjokerben/gooftoken/commit/992e2bbfd4))
+- **plugin:** 面板会话列表排除子代理并去重待批准设备 ([c5880c79a2](https://github.com/sparkjokerben/gooftoken/commit/c5880c79a2))
+- **client:** 手动 Key 模式下重新加载模型目录 ([b30589b735](https://github.com/sparkjokerben/gooftoken/commit/b30589b735))
+- **plugin:** 退出登录时保留宿主级开关 ([1bb79dc79a](https://github.com/sparkjokerben/gooftoken/commit/1bb79dc79a))
+- **dsh-gooftoken-plugin:** WebView 内弹层与可见性垫片 ([a9a5846d27](https://github.com/sparkjokerben/gooftoken/commit/a9a5846d27))
+
+### ⚠️  Breaking Changes
+
+- **plugin:** 额度改读网关并回显模型配置  ([cccc8c76fa](https://github.com/sparkjokerben/gooftoken/commit/cccc8c76fa))
+- **client:** 新增「若智词元」侧栏面板  ([a8de164a6a](https://github.com/sparkjokerben/gooftoken/commit/a8de164a6a))
+- **plugin:** 用面板控制路由替换 /gt 命令  ([7682d1a951](https://github.com/sparkjokerben/gooftoken/commit/7682d1a951))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.1.1 (2026-12-10)
 
 This was a version bump only for dsh-gooftoken-plugin to align it with other projects, there were no code changes.

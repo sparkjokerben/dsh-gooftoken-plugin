@@ -181,6 +181,39 @@ describe('credential record store', () => {
     expect(state.account?.searchConfigured).toBe(true)
   })
 
+  it('persists host remote switches and fills missing fields with true', async () => {
+    const memory = memoryProvider()
+    const store = createCredentialStore(fakeContext(memory.provider), LOG)
+    await store.savePrefs({
+      remoteEnabled: false,
+      autoShare: false,
+      notifyOnTurnEnd: false,
+      notifyOnApproval: true,
+    })
+    expect((memory.record as { payload: { prefs?: unknown } }).payload.prefs).toEqual({
+      remoteEnabled: false,
+      autoShare: false,
+      notifyOnTurnEnd: false,
+      notifyOnApproval: true,
+    })
+
+    const partial = memoryProvider({ kind: 'grant', payload: { pins: {}, prefs: { autoShare: false } } })
+    const state = await createCredentialStore(fakeContext(partial.provider), LOG).load()
+    expect(state.prefs).toEqual({
+      remoteEnabled: true,
+      autoShare: false,
+      notifyOnTurnEnd: true,
+      notifyOnApproval: true,
+    })
+  })
+
+  it('rejects non-boolean host switches', async () => {
+    const bad = memoryProvider({ kind: 'grant', payload: { pins: {}, prefs: { remoteEnabled: 'yes' } } })
+    await expect(createCredentialStore(fakeContext(bad.provider), LOG).load()).rejects.toMatchObject({
+      code: 'REMOTE_CREDENTIALS_CORRUPT',
+    })
+  })
+
   it('rejects a blank host name and a corrupt grant', async () => {
     const blank = memoryProvider({ kind: 'grant', payload: { pins: {}, nodeName: '   ' } })
     await expect(createCredentialStore(fakeContext(blank.provider), LOG).load()).rejects.toMatchObject({

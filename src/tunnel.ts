@@ -161,7 +161,7 @@ export function createTunnel(deps: TunnelDeps): Tunnel {
       deps.log.debug(`tunnel 已断开: ${code} ${text}`)
       // 服务端配额强制的兜底提示：客户端预检查放行但账号已满时才会走到这里。
       if (code === 4403 && text.includes('session quota')) {
-        deps.log.warn(`中继以会话配额拒绝隧道（${text}）：请 /gt remote off 关闭部分共享会话后重试。`)
+        deps.log.warn(`中继以会话配额拒绝隧道（${text}）：请在「若智词元」面板关闭部分共享会话后重试。`)
       }
       setStatus('offline')
       if (wantConnected) scheduleReconnect()
@@ -175,7 +175,7 @@ export function createTunnel(deps: TunnelDeps): Tunnel {
       if (!wantConnected) throw new TunnelError('REMOTE_TUNNEL_CONNECT_FAILED', 'tunnel connection is not requested')
       const grant = override ?? state?.grant
       if (!grant?.accessToken) {
-        throw new TunnelError('REMOTE_TUNNEL_NO_GRANT', 'not logged in: run /gt login first')
+        throw new TunnelError('REMOTE_TUNNEL_NO_GRANT', 'not logged in: sign in from the GoofToken panel first')
       }
       setStatus('connecting')
       const ws = new WebSocket(url, TUNNEL_SUBPROTOCOL, {

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "GoofToken 账号与远控",
-    "description": "用 /gt login 通过 OIDC 登录 GoofToken 账号；/gt setup 自动签发或复用一把专用 GoofToken AI API Key，并让你选择配置模型和/或网页搜索（网页搜索固定 gt-search），随后写入 DSH 的模型 provider、默认模型与经 GoofToken 网关执行的网页搜索。两项配置彼此独立。/gt remote 保留原有的中继会话共享、宿主级 E2EE 与 WebUI 全量代理，供微信小程序远控；/gt status 查看账号、Key 来源、配置、隧道与配对状态。"
+    "title": "若智词元：GoofToken 账号与远控",
+    "description": "在左侧侧栏打开「若智词元」面板：用 OIDC 登录 GoofToken 账号，查看账号信息、网关订阅额度与按量余额，从网关目录配置模型与默认模型（回显当前配置，保存后收起），一键启用经 GoofToken 网关执行的网页搜索（gt-search），并管理宿主级远控总开关、新会话自动共享、通知、宿主标题、共享会话与已配对设备。所有配置都在面板内完成，不再使用 /gt 命令。"
   }
 }

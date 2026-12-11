@@ -39,6 +39,7 @@ try {
     'src/crypto/index.ts',
     'LICENSE',
     'assets/icon.svg',
+    'assets/icon.png',
   ]
   const missing = required.filter((file) => !existsSync(join(unpack, 'package', file)))
   if (missing.length > 0) {

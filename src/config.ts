@@ -84,7 +84,7 @@ export interface AddressOverrides {
   gatewayFallback?: string
 }
 
-/** Default host display name; `/gt remote name` can override it. */
+/** Default host display name; the sidebar panel's host-title field can override it. */
 export const DEFAULT_NODE_NAME = 'DeepSeek Harness'
 
 export type ConfigErrorCode = 'REMOTE_CONFIG_INVALID_ISSUER' | 'REMOTE_CONFIG_INVALID_RELAY' | 'REMOTE_CONFIG_INVALID_GATEWAY'

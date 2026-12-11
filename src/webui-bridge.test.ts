@@ -294,6 +294,14 @@ describe('webui bridge', () => {
     expect(output).toContain(':where([data-composer-seat]){touch-action:none}')
     expect(output).toContain('data-gt-anchor-clone')
     expect(output).toContain('anchor-name')
+    // 克隆锚点用 opacity:0 而不是 visibility:hidden：隐藏元素可能不再参与锚点解析。
+    expect(output).toContain('pointer-events:none;opacity:0;anchor-name:')
+    // 弹层兜底：老 WebView 没有 anchor positioning 时把跑出视口的弹层钉回触发元素。
+    expect(output).toContain('__gtPopupFix')
+    expect(output).toContain('position-anchor')
+    // 可见性自报：BFF 据此决定是否抑制订阅消息。
+    expect(output).toContain('__gtWvVis')
+    expect(output).toContain('__gt/visibility')
     expect(output).toContain(
       ':where(body){padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}',
     )

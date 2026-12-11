@@ -99,6 +99,7 @@ function memoryStore(initial: PersistedState = { pins: {} }): CredentialStore & 
     async clearPin() {},
     async saveAccount() {},
     async clearAccount() {},
+    async savePrefs() {},
     async clear() {
       store.state = { pins: {} }
     },

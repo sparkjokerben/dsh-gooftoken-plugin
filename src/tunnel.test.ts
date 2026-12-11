@@ -42,6 +42,7 @@ function storeWith(state: PersistedState): CredentialStore {
     async clearPin() {},
     async saveAccount() {},
     async clearAccount() {},
+    async savePrefs() {},
     async clear() {},
   }
 }

@@ -109,9 +109,57 @@ const SHIM_CSS = [
   ':where(body){padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}',
   '@media (orientation:landscape) and (max-height:520px){:where(body){padding-top:0;padding-bottom:0;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}}',
 ].join('')
+/** 弹层兜底：老 WebView 不支持 anchor positioning 时，把跑出视口的 menu/dialog 钉回触发元素旁边。 */
+export const POPUP_FALLBACK_JS =
+  '(function(){' +
+  'if(window.__gtPopupFix)return;window.__gtPopupFix=1;' +
+  'var lastTap=null;' +
+  'function shown(el){try{var s=getComputedStyle(el);if(s.display==="none"||s.visibility==="hidden"||s.opacity==="0")return false}catch(e){return false}return el.getAttribute("aria-hidden")!=="true"}' +
+  'function broken(el){var r=el.getBoundingClientRect();if(r.width<8||r.height<8)return true;return r.bottom<=0||r.top>=innerHeight||r.right<=0||r.left>=innerWidth}' +
+  'function anchorOf(el){var name="";try{name=el.style.getPropertyValue("position-anchor")||""}catch(e){}' +
+  'if(name&&name!=="auto"&&name!=="none"){var list=document.querySelectorAll("[style*=\'anchor-name\']");for(var i=0;i<list.length;i++){if(list[i].style.getPropertyValue("anchor-name")===name)return list[i]}}' +
+  'return lastTap&&lastTap.isConnected?lastTap:null}' +
+  'function place(el,anchor){var a=anchor.getBoundingClientRect();var w=el.offsetWidth,h=el.offsetHeight,m=8;' +
+  'var left=Math.min(Math.max(m,a.left),Math.max(m,innerWidth-w-m));var top=a.top-h-m;' +
+  'if(top<m)top=Math.min(a.bottom+m,innerHeight-h-m);if(top<m)top=m;' +
+  'el.style.setProperty("position","fixed","important");el.style.setProperty("right","auto","important");el.style.setProperty("bottom","auto","important");' +
+  'el.style.setProperty("left",left+"px","important");el.style.setProperty("top",top+"px","important")}' +
+  'function fix(){var list=document.querySelectorAll("[role=\'menu\'],[role=\'dialog\']");' +
+  'for(var i=0;i<list.length;i++){var el=list[i];if(el.hasAttribute("data-gt-anchor-clone")||!shown(el)||!broken(el))continue;' +
+  'var anchor=anchorOf(el);if(!anchor)continue;place(el,anchor)}}' +
+  'function schedule(){var n=0;(function tick(){fix();if(++n<12)setTimeout(tick,120)})()}' +
+  'document.addEventListener("pointerdown",function(e){if(e.target&&e.target.nodeType===1)lastTap=e.target;schedule()},true);' +
+  'document.addEventListener("click",schedule,true);' +
+  'document.addEventListener("scroll",fix,true);' +
+  'window.addEventListener("resize",fix);' +
+  '})();'
+
+/** 可见性自报：小程序 WebView 常驻后台，BFF 据此决定是否抑制订阅消息。 */
+export const VISIBILITY_SHIM_JS =
+  '(function(){' +
+  'if(window.__gtWvVis)return;window.__gtWvVis=1;' +
+  'var endpoint=null;' +
+  'try{var base=document.querySelector("base[data-gt-remote-base]");' +
+  'var target=base&&base.getAttribute("href")?new URL(base.getAttribute("href"),location.href):location.href;' +
+  'endpoint=new URL("__gt/visibility",target).href}catch(e){return}' +
+  'if(!endpoint)return;' +
+  'function send(visible){var url=endpoint+"?visible="+(visible?"1":"0");' +
+  'try{if(navigator.sendBeacon&&navigator.sendBeacon(url))return;' +
+  'var f=window.fetch||(typeof fetch==="function"?fetch:null);' +
+  'if(f)f(url,{method:"POST",credentials:"same-origin",keepalive:true})}catch(e){}}' +
+  'function report(){send(document.visibilityState!=="hidden")}' +
+  'document.addEventListener("visibilitychange",report);' +
+  'window.addEventListener("pageshow",report);' +
+  'window.addEventListener("pagehide",function(){send(false)});' +
+  'report();' +
+  'setInterval(function(){if(document.visibilityState!=="hidden")send(true)},60000);' +
+  '})();'
+
 const SHIM_JS =
   "(function(){var d=document.documentElement,v=window.visualViewport;function s(){if(v){d.style.setProperty('--gt-vvh',v.height+'px')}}if(v){s();v.addEventListener('resize',s);v.addEventListener('scroll',s)}window.addEventListener('resize',s)})();" +
-  "(function(){var entries=[];function nameOf(el){try{return getComputedStyle(el).anchorName||''}catch(e){return ''}}function restore(entry){try{if(entry.prev)entry.el.style.setProperty('anchor-name',entry.prev,entry.prevPriority);else entry.el.style.removeProperty('anchor-name')}catch(e){}try{entry.clone.remove()}catch(e){}}function restoreAll(){for(var i=0;i<entries.length;i++)restore(entries[i]);entries=[]}function watch(){setTimeout(function(){var open=false;var list=document.querySelectorAll('[role=\"dialog\"],[role=\"menu\"]');for(var i=0;i<list.length;i++){var el=list[i];if(el.getAttribute('aria-label')==='导航')continue;var r=el.getBoundingClientRect();if(r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight){open=true;break}}if(open)watch();else restoreAll()},300)}function arm(event){var target=event.target;if(!target||target.nodeType!==1)return;var seat=document.querySelector('[data-composer-seat]');if(!seat||!seat.contains(target))return;var node=target;var created=false;while(node&&node!==seat.parentElement){var name=nameOf(node);if(name&&name!=='none'){var exists=false;for(var i=0;i<entries.length;i++){if(entries[i].name===name){exists=true;break}}if(!exists){var r=node.getBoundingClientRect();var clone=document.createElement('div');clone.setAttribute('data-gt-anchor-clone','1');clone.style.cssText='position:fixed;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px;pointer-events:none;visibility:hidden;anchor-name:'+name;document.body.appendChild(clone);entries.push({el:node,clone:clone,name:name,prev:node.style.getPropertyValue('anchor-name'),prevPriority:node.style.getPropertyPriority('anchor-name')});node.style.setProperty('anchor-name','none','important');created=true}}node=node.parentElement}if(created)watch()}document.addEventListener('pointerdown',arm,true);document.addEventListener('click',arm,true)})()"
+  "(function(){var entries=[];function nameOf(el){try{return getComputedStyle(el).anchorName||''}catch(e){return ''}}function restore(entry){try{if(entry.prev)entry.el.style.setProperty('anchor-name',entry.prev,entry.prevPriority);else entry.el.style.removeProperty('anchor-name')}catch(e){}try{entry.clone.remove()}catch(e){}}function restoreAll(){for(var i=0;i<entries.length;i++)restore(entries[i]);entries=[]}function watch(){setTimeout(function(){var open=false;var list=document.querySelectorAll('[role=\"dialog\"],[role=\"menu\"]');for(var i=0;i<list.length;i++){var el=list[i];if(el.getAttribute('aria-label')==='导航')continue;var r=el.getBoundingClientRect();if(r.width>0&&r.height>0&&r.bottom>0&&r.top<innerHeight){open=true;break}}if(open)watch();else restoreAll()},300)}function arm(event){var target=event.target;if(!target||target.nodeType!==1)return;var seat=document.querySelector('[data-composer-seat]');if(!seat||!seat.contains(target))return;var node=target;var created=false;while(node&&node!==seat.parentElement){var name=nameOf(node);if(name&&name!=='none'){var exists=false;for(var i=0;i<entries.length;i++){if(entries[i].name===name){exists=true;break}}if(!exists){var r=node.getBoundingClientRect();var clone=document.createElement('div');clone.setAttribute('data-gt-anchor-clone','1');clone.style.cssText='position:fixed;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px;pointer-events:none;opacity:0;anchor-name:'+name;document.body.appendChild(clone);entries.push({el:node,clone:clone,name:name,prev:node.style.getPropertyValue('anchor-name'),prevPriority:node.style.getPropertyPriority('anchor-name')});node.style.setProperty('anchor-name','none','important');created=true}}node=node.parentElement}if(created)watch()}document.addEventListener('pointerdown',arm,true);document.addEventListener('click',arm,true)})()" +
+  POPUP_FALLBACK_JS +
+  VISIBILITY_SHIM_JS
 
 /**
  * URL 归一化垫片：读取 BFF 注入的 `<base data-gt-remote-base>`（或从

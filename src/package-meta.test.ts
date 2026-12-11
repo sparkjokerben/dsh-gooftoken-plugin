@@ -10,12 +10,20 @@ function readJson(relative: string): any {
 }
 
 describe('package metadata', () => {
-  it('declares a valid, bounded icon', () => {
+  it('declares a bounded vector icon', () => {
     const manifest = readJson('package.json')
     expect(manifest.icon).toBe('./assets/icon.svg')
     const bytes = readFileSync(fileURLToPath(new URL(`../${manifest.icon}`, import.meta.url)))
     expect(bytes.byteLength).toBeLessThanOrEqual(MAX_ICON_BYTES)
-    expect(bytes.toString('utf8')).toContain('<svg')
+    const svg = bytes.toString('utf8')
+    expect(svg).toContain('<svg')
+    expect(svg).not.toContain('data:image/png')
+  })
+
+  it('ships a derived PNG icon', () => {
+    const png = readFileSync(fileURLToPath(new URL('../assets/icon.png', import.meta.url)))
+    expect(png.byteLength).toBeLessThanOrEqual(MAX_ICON_BYTES)
+    expect(png.subarray(1, 4).toString('ascii')).toBe('PNG')
   })
 
   it('ships English and Chinese plugin metadata', () => {
@@ -35,6 +43,8 @@ describe('package metadata', () => {
     expect(manifest.exports['./icon']).toBe('./assets/icon.svg')
     expect(manifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
     expect(manifest.dsh.client.platform).toBe('web')
+    expect(manifest.dsh.client.inject).toContain('@deepseek-ai/dsh-client-ui-layout')
+    expect(manifest.dsh.client.inject).toContain('@deepseek-ai/dsh-client-ui-sidebar')
     for (const file of ['lib', 'locale', 'assets', 'cordis.patch.yml', 'README.md', 'LICENSE']) {
       expect(manifest.files).toContain(file)
     }

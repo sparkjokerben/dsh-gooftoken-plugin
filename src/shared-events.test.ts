@@ -99,23 +99,6 @@ describe('shared session SSE', () => {
     expect(res.chunks.join('')).toContain('"sessions":["s2","s3"]')
   })
 
-  it('publishes setup events to connected clients only', () => {
-    const { routes, hub } = setup()
-    expect(hub.hasClients()).toBe(false)
-    expect(hub.publishEvent({ type: 'setup', sessionId: 's1' })).toBe(false)
-
-    const { res } = connect(routes[0]!)
-    expect(hub.hasClients()).toBe(true)
-    expect(hub.publishEvent({ type: 'setup', sessionId: 's1', keepDefault: true })).toBe(true)
-    const payload = res.chunks.join('')
-    expect(payload).toContain('"type":"setup"')
-    expect(payload).toContain('"sessionId":"s1"')
-
-    res.emit('close')
-    expect(hub.hasClients()).toBe(false)
-    expect(hub.publishEvent({ type: 'setup' })).toBe(false)
-  })
-
   it('rejects unauthorized clients and non-GET requests', () => {
     const unauthorized = setup({ admitted: false })
     const bad = connect(unauthorized.routes[0]!)

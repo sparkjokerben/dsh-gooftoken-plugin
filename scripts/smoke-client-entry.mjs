@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 发布产物冒烟：按包导出真实加载 client 入口（require + import），
- * 断言 apply/default 可调用、导出 RemoteAction、注册 /gt 弹出菜单与结果弹层。需先 build。
+ * 断言 apply/default 可调用，并注册侧栏面板、共享标记与配对弹层。需先 build。
  */
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -26,19 +26,11 @@ function assertLoadable(mod, source) {
   check(typeof mod.apply === 'function', `${source}: apply 可调用`)
   check(typeof mod.default?.apply === 'function', `${source}: default.apply 可调用`)
   check(mod.name === 'dsh-gooftoken-plugin-client', `${source}: name 正确`)
-  check(typeof mod.RemoteAction === 'function', `${source}: 导出 RemoteAction`)
 }
 
 function fakeContext() {
   const slots = []
-  const decorations = []
   const scope = {
-    commandUi: {
-      decorate(decoration) {
-        decorations.push(decoration)
-        return () => undefined
-      },
-    },
     slots: {
       inject(_name, callback) {
         callback()
@@ -53,7 +45,6 @@ function fakeContext() {
   }
   return {
     slots,
-    decorations,
     ctx: {
       inject(_deps, callback) {
         callback(scope)
@@ -63,15 +54,16 @@ function fakeContext() {
 }
 
 function assertApplies(apply, source) {
-  const { ctx, slots, decorations } = fakeContext()
+  const { ctx, slots } = fakeContext()
   apply(ctx)
-  // 客户端注册结果弹层、宿主级 E2EE 配对弹层与侧栏远控标记；会话头部按钮已移除。
-  check(decorations.length === 1, `${source}: 只注册一个命令菜单`)
-  check(decorations[0]?.name === 'gt', `${source}: 菜单挂在 /gt 命令上`)
-  check(decorations[0]?.ui?.kind === 'popupSelect', `${source}: 菜单类型为 popupSelect`)
-  check(slots.length === 4, `${source}: 注册结果弹层、配对弹层与两处远控标记`)
-  const slotIds = slots.map((entry) => entry.options?.id)
-  check(slotIds.includes('dsh-gooftoken-plugin-result'), `${source}: 注册 shell.overlay 结果弹层`)
+  check(slots.length === 5, `${source}: 注册侧栏面板、配对弹层与两处远控标记`)
+  const entries = slots.map((entry) => entry.options ?? {})
+  const main = entries.find((options) => options.name === 'main')
+  check(main?.key === 'gooftoken', `${source}: 注册 main 面板 gooftoken`)
+  const panelEntry = entries.find((options) => options.name === 'sidebar.panellist')
+  check(panelEntry?.id === 'gooftoken', `${source}: 注册侧栏入口 gooftoken`)
+  check(typeof panelEntry?.label === 'function', `${source}: 侧栏入口带本地化标签`)
+  const slotIds = entries.map((options) => options.id)
   check(slotIds.includes('dsh-gooftoken-plugin-pairing'), `${source}: 注册宿主级配对弹层`)
   check(slotIds.includes('dsh-gooftoken-plugin-shared'), `${source}: 注册会话行尾远控标记`)
   check(slotIds.includes('dsh-gooftoken-plugin-shared-hover'), `${source}: 注册会话悬停卡片远控标记`)

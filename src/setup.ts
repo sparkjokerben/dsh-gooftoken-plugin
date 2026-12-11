@@ -64,6 +64,8 @@ export class SetupError extends Error {
 interface SettingsDescriptorLike {
   ns: string
   revision: number
+  /** Effective form value; secret fields are redacted when requested. */
+  value?: unknown
 }
 
 interface SettingsLike {
@@ -97,6 +99,28 @@ function serviceOf<T>(ctx: Context, name: string): T | undefined {
   } catch {
     return undefined
   }
+}
+
+/** 读取当前 provider 配置里的调用 ID，供目录弹层回显已选模型。 */
+export function currentModelIds(ctx: Context, providerId = GOOFTOKEN_PROVIDER_ID): string[] {
+  const settings = serviceOf<SettingsLike>(ctx, 'settings')
+  if (!settings?.describe) return []
+  let value: unknown
+  try {
+    value = settings.describe({ redactSecrets: true }).find((row) => row.ns === 'llm-pi-ai')?.value
+  } catch {
+    return []
+  }
+  if (!isDict(value) || !isDict(value.providers)) return []
+  const provider = value.providers[providerId]
+  if (!isDict(provider) || !Array.isArray(provider.models)) return []
+  const ids: string[] = []
+  for (const model of provider.models) {
+    if (!isDict(model)) continue
+    const id = typeof model.id === 'string' ? model.id.trim() : ''
+    if (id && !ids.includes(id)) ids.push(id)
+  }
+  return ids
 }
 
 function preferredGrade(group: ModelGroup): number {
@@ -137,9 +161,6 @@ function modelName(model: GatewayModel): string {
   return `${model.displayName} ${suffix}`
 }
 
-const THINKING_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
-const DEFAULT_THINKING_LEVELS = ['low', 'medium', 'high'] as const
-
 function isDict(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -150,10 +171,6 @@ function stringList(value: unknown): string[] {
     .filter((item): item is string => typeof item === 'string')
     .map(item => item.trim().toLowerCase())
     .filter(Boolean)
-}
-
-function isThinkingLevel(value: string): value is (typeof THINKING_LEVELS)[number] {
-  return (THINKING_LEVELS as readonly string[]).includes(value)
 }
 
 /**
@@ -177,27 +194,39 @@ export function modelInput(
   return undefined
 }
 
+/** 图片模型不提供思考档位；需先于厂商前缀判断。 */
+function isImageBaseModel(base: string): boolean {
+  return base.startsWith('gpt-image-') || base.startsWith('grok-imagine-image') || base.endsWith('-image')
+}
+
+/** baseModel 前缀 → 推理档位，顺序即优先顺序。 */
+const REASONING_LEVEL_FAMILIES: ReadonlyArray<readonly [readonly string[], readonly string[]]> = [
+  [['claude-'], ['low', 'medium', 'high', 'xhigh', 'max']],
+  [['deepseek-'], ['low', 'high', 'max']],
+  [['gemini-'], ['low', 'medium', 'high', 'xhigh']],
+  [['gpt-', 'codex-'], ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']],
+  [['kimi-', 'moonshot-', 'glm-'], ['low', 'high', 'max']],
+  [['minimax-'], ['low', 'medium', 'high', 'xhigh', 'max']],
+  [['grok-'], ['low', 'medium', 'high', 'xhigh']],
+  [['hy4', 'mimo-', 'ling-', 'muse-'], ['low', 'medium', 'high']],
+]
+
 /**
- * 目录能力 → DSH 的推理档位声明。
- * 非推理模型返回 false 以去掉档位菜单；目录没有结论时返回 undefined，保留宿主目录判断。
+ * baseModel → DSH 的推理档位声明。
+ * 非推理模型返回 false 以去掉档位菜单；未知模型返回 undefined，保留宿主目录判断。
  */
 export function modelReasoningEfforts(
-  model: Pick<GatewayModel, 'capabilities'>,
+  model: Pick<GatewayModel, 'baseModel'>,
 ): false | Record<string, string | null> | undefined {
-  const capabilities = model.capabilities ?? {}
-  const declared = stringList(capabilities.reasoning_effort_levels)
-  const allLevels = capabilities.reasoning_effort_levels_supported === true
-  const reasoning = capabilities.supports_reasoning === true || capabilities.reasoning === true || declared.length > 0 || allLevels
-  if (!reasoning) {
-    if (capabilities.supports_reasoning === false || capabilities.reasoning === false) return false
-    return undefined
+  const base = model.baseModel.trim().toLowerCase()
+  if (isImageBaseModel(base)) return false
+  for (const [prefixes, levels] of REASONING_LEVEL_FAMILIES) {
+    if (!prefixes.some(prefix => base.startsWith(prefix))) continue
+    const efforts: Record<string, string | null> = { off: null }
+    for (const level of levels) efforts[level] = level
+    return efforts
   }
-  const offered = (declared.length > 0 ? declared : allLevels ? ['low', 'medium', 'high', 'xhigh'] : [...DEFAULT_THINKING_LEVELS])
-    .filter(isThinkingLevel)
-  const efforts: Record<string, string | null> = { off: null }
-  for (const level of offered) efforts[level] = level
-  if (Object.keys(efforts).length === 1) efforts.high = 'high'
-  return efforts
+  return undefined
 }
 
 function protocolBase(gatewayBaseUrl: string, protocol: ModelProtocol): string {
@@ -283,7 +312,7 @@ export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logg
           const profile: Record<string, unknown> = { id: model.id, name: modelName(model) }
           const modality = modelInput(model)
           if (modality) profile.input = modality
-          const reasoningEfforts = modelReasoningEfforts(model)
+          const reasoningEfforts = modelReasoningEfforts({ baseModel: model.baseModel })
           if (reasoningEfforts !== undefined) profile.reasoningEfforts = reasoningEfforts
           return profile
         }),

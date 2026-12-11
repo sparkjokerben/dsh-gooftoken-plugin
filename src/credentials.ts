@@ -28,6 +28,10 @@ export interface DeviceIdentity {
 /** Durable account and one-click setup status. */
 export interface AccountRecord {
   userId?: number
+  /** OIDC subject, shown in the account panel. */
+  sub?: string
+  /** Avatar URL from the OIDC userinfo claims. */
+  picture?: string
   email?: string
   name?: string
   tierCode?: string
@@ -42,6 +46,16 @@ export interface AccountRecord {
   configuredAt?: number
 }
 
+/** Host-level switches owned by the sidebar panel rather than the bundle config. */
+export interface HostPrefs {
+  /** Master switch: off disconnects the relay tunnel and refuses new shares. */
+  remoteEnabled: boolean
+  /** Share sessions created while the plugin is loaded. */
+  autoShare: boolean
+  notifyOnTurnEnd: boolean
+  notifyOnApproval: boolean
+}
+
 export interface PersistedState {
   grant?: Grant
   identity?: DeviceIdentity
@@ -49,6 +63,7 @@ export interface PersistedState {
   nodeName?: string
   pins: Record<string, string>
   account?: AccountRecord
+  prefs?: HostPrefs
 }
 
 export interface CredentialStore {
@@ -60,6 +75,7 @@ export interface CredentialStore {
   clearPin(peerId: string): Promise<void>
   saveAccount(account: AccountRecord): Promise<void>
   clearAccount(): Promise<void>
+  savePrefs(prefs: HostPrefs): Promise<void>
   clear(): Promise<void>
 }
 
@@ -196,6 +212,8 @@ function parseAccount(value: unknown): AccountRecord | undefined {
   const legacySearch = typeof value.searchModel === 'string' && value.searchModel.trim() ? true : undefined
   return {
     userId: readOptionalNumber(value.userId, 'account.userId'),
+    sub: readOptionalString(value.sub, 'account.sub'),
+    picture: readOptionalString(value.picture, 'account.picture'),
     email: readOptionalString(value.email, 'account.email'),
     name: readOptionalString(value.name, 'account.name'),
     tierCode: readOptionalString(value.tierCode, 'account.tierCode'),
@@ -208,6 +226,17 @@ function parseAccount(value: unknown): AccountRecord | undefined {
     model: readOptionalString(value.model, 'account.model'),
     searchConfigured: readOptionalBoolean(value.searchConfigured, 'account.searchConfigured') ?? legacySearch,
     configuredAt: readOptionalNumber(value.configuredAt, 'account.configuredAt'),
+  }
+}
+
+function parsePrefs(value: unknown): HostPrefs | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!isDict(value)) throw corrupt('credential field prefs must be an object')
+  return {
+    remoteEnabled: readOptionalBoolean(value.remoteEnabled, 'prefs.remoteEnabled') ?? true,
+    autoShare: readOptionalBoolean(value.autoShare, 'prefs.autoShare') ?? true,
+    notifyOnTurnEnd: readOptionalBoolean(value.notifyOnTurnEnd, 'prefs.notifyOnTurnEnd') ?? true,
+    notifyOnApproval: readOptionalBoolean(value.notifyOnApproval, 'prefs.notifyOnApproval') ?? true,
   }
 }
 
@@ -226,6 +255,7 @@ function parseState(value: unknown): PersistedState {
     identity: parseIdentity(value.identity),
     pins,
     account: parseAccount(value.account),
+    prefs: parsePrefs(value.prefs),
   }
   const nodeName = parseNodeName(value.nodeName)
   if (nodeName !== undefined) state.nodeName = nodeName
@@ -318,6 +348,11 @@ export function createCredentialStore(ctx: Context, log: Logger): CredentialStor
     async clearAccount() {
       await mutate((state) => {
         delete state.account
+      })
+    },
+    async savePrefs(prefs) {
+      await mutate((state) => {
+        state.prefs = clone(prefs)
       })
     },
     async clear() {
