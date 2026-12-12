@@ -601,8 +601,10 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   function setupReportText(report: SetupReport): string {
     const lines: string[] = []
     if (!report.targets.models) lines.push('模型：本次未配置。')
-    else if (report.modelsConfigured) lines.push(`已配置 GoofToken provider「${report.providerId}」：${report.modelCount} 个模型。`)
-    else lines.push('模型：配置失败（见下方注意）。')
+    else if (report.modelsConfigured) {
+      const providers = report.providerIds.join('、')
+      lines.push(`已配置 GoofToken 模型：${report.modelCount} 个模型，写入 provider ${providers}。`)
+    } else lines.push('模型：配置失败（见下方注意）。')
     if (!report.targets.search) lines.push('网页搜索：本次未配置。')
     else if (report.searchConfigured) lines.push(`网页搜索：已配置（${GOOFTOKEN_SEARCH_MODEL}，provider ${GOOFTOKEN_SEARCH_PROVIDER}）。`)
     else lines.push('网页搜索：配置失败（见下方注意）。')
@@ -703,7 +705,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       models: catalog.models,
       targets,
       selection,
-      config: resolved,
       account: catalog.account,
       store,
       keepDefault,

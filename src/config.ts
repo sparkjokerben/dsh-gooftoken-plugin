@@ -12,7 +12,11 @@ import {
 export type Logger = Pick<Console, 'debug' | 'info' | 'warn' | 'error'>
 
 /** Protocol used to reach the GoofToken model gateway. */
-export type ModelProtocol = 'anthropic-messages' | 'openai-completions'
+export type ModelProtocol =
+  | 'anthropic-messages'
+  | 'openai-completions'
+  | 'openai-responses'
+  | 'google-generative-ai'
 
 export interface Config {
   enabled: boolean
@@ -29,7 +33,6 @@ export interface Config {
   notifyOnApproval: boolean
   /** WebUI data-plane E2EE (HTTP body / WS messages); failures fall back to plaintext. */
   webuiE2ee: boolean
-  modelProtocol: ModelProtocol
   defaultModel?: string
 }
 
@@ -44,7 +47,6 @@ export const Config = z.object({
   notifyOnTurnEnd: z.boolean().default(true),
   notifyOnApproval: z.boolean().default(true),
   webuiE2ee: z.boolean().default(true),
-  modelProtocol: z.union(['anthropic-messages', 'openai-completions'] as const).default('anthropic-messages'),
   defaultModel: z.string().default(''),
 })
 
@@ -59,7 +61,6 @@ export const DEFAULT_CONFIG: Config = {
   notifyOnTurnEnd: true,
   notifyOnApproval: true,
   webuiE2ee: true,
-  modelProtocol: 'anthropic-messages',
   defaultModel: '',
 }
 
@@ -72,7 +73,6 @@ export interface ResolvedConfig {
   notifyOnTurnEnd: boolean
   notifyOnApproval: boolean
   webuiE2ee: boolean
-  modelProtocol: ModelProtocol
   defaultModel: string
 }
 
@@ -188,7 +188,6 @@ export function resolveConfig(
     notifyOnTurnEnd: config.notifyOnTurnEnd !== false,
     notifyOnApproval: config.notifyOnApproval !== false,
     webuiE2ee: config.webuiE2ee !== false,
-    modelProtocol: config.modelProtocol === 'openai-completions' ? 'openai-completions' : 'anthropic-messages',
     defaultModel: nonEmpty(config.defaultModel) ?? '',
   }
 }

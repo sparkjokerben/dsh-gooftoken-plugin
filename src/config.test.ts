@@ -70,22 +70,19 @@ describe('resolveConfig', () => {
     expect(defaults.webuiE2ee).toBe(true)
     expect(defaults.notifyOnTurnEnd).toBe(true)
     expect(defaults.notifyOnApproval).toBe(true)
-    expect(defaults.modelProtocol).toBe('anthropic-messages')
   })
 
-  it('honours explicit false flags and protocol/model preferences', () => {
+  it('honours explicit false flags and model preferences', () => {
     const resolved = resolveConfig({
       ...DEFAULT_CONFIG,
       webuiE2ee: false,
       notifyOnTurnEnd: false,
       notifyOnApproval: false,
-      modelProtocol: 'openai-completions',
       defaultModel: 'deepseek-v4-pro-standard',
     })
     expect(resolved.webuiE2ee).toBe(false)
     expect(resolved.notifyOnTurnEnd).toBe(false)
     expect(resolved.notifyOnApproval).toBe(false)
-    expect(resolved.modelProtocol).toBe('openai-completions')
     expect(resolved.defaultModel).toBe('deepseek-v4-pro-standard')
   })
 

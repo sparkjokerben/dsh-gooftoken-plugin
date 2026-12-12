@@ -1,3 +1,19 @@
+## 1.2.1 (2026-12-12)
+
+### 🚀 Features
+
+- **plugin:** 未知模型回退 chat 并声明思考档位 ([2855cff5b](https://github.com/sparkjokerben/gooftoken/commit/2855cff5b))
+- **plugin:** 模型按协议拆分到四个 provider ([4ca99725f](https://github.com/sparkjokerben/gooftoken/commit/4ca99725f))
+
+### 🩹 Fixes
+
+- **plugin:** Gemini provider baseURL 恢复 /v1beta ([e529d75fd](https://github.com/sparkjokerben/gooftoken/commit/e529d75fd))
+- **plugin:** 保持默认模型时不再覆盖账号默认记录 ([48eb91ec6](https://github.com/sparkjokerben/gooftoken/commit/48eb91ec6))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.2.0 (2026-12-11)
 
 ### 🚀 Features

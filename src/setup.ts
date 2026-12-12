@@ -4,8 +4,7 @@ import type { Logger, ModelProtocol, ResolvedConfig } from './config.js'
 import {
   GOOFTOKEN_API_KEY_NAME,
   GOOFTOKEN_CREDENTIAL_REF,
-  GOOFTOKEN_PROVIDER_ID,
-  GOOFTOKEN_PROVIDER_NAME,
+  GOOFTOKEN_LEGACY_PROVIDER_ID,
   GOOFTOKEN_SEARCH_MODEL,
   GOOFTOKEN_SEARCH_PROVIDER,
 } from './constants.js'
@@ -31,7 +30,10 @@ export interface SetupTargets {
 }
 
 export interface SetupReport {
-  providerId: string
+  /** 默认模型所在的 provider；未配置模型时为空。 */
+  defaultProviderId?: string
+  /** 本次写入的 provider，按协议顺序。 */
+  providerIds: string[]
   targets: SetupTargets
   modelsConfigured: boolean
   modelCount: number
@@ -60,6 +62,45 @@ export class SetupError extends Error {
     this.code = code
   }
 }
+
+/** 一个网关协议对应一个 DSH provider。 */
+export interface ProviderRoute {
+  id: string
+  displayName: string
+  api: ModelProtocol
+  /** baseURL 版本段；anthropic SDK 自带 /v1，Gemini SDK 要求 baseURL 已含版本。 */
+  apiPath: string
+}
+
+const PROVIDER_ROUTES: Record<ModelProtocol, ProviderRoute> = {
+  'anthropic-messages': {
+    id: 'gooftoken-anthropic',
+    displayName: 'GoofToken Anthropic',
+    api: 'anthropic-messages',
+    apiPath: '',
+  },
+  'openai-completions': {
+    id: 'gooftoken-chat',
+    displayName: 'GoofToken Chat',
+    api: 'openai-completions',
+    apiPath: '/v1',
+  },
+  'openai-responses': {
+    id: 'gooftoken-response',
+    displayName: 'GoofToken Response',
+    api: 'openai-responses',
+    apiPath: '/v1',
+  },
+  'google-generative-ai': {
+    id: 'gooftoken-gemini',
+    displayName: 'GoofToken Gemini',
+    api: 'google-generative-ai',
+    apiPath: '/v1beta',
+  },
+}
+
+/** 全部协议 provider，按 anthropic / chat / response / gemini 顺序。 */
+export const GOOFTOKEN_PROVIDER_ROUTES: readonly ProviderRoute[] = Object.values(PROVIDER_ROUTES)
 
 interface SettingsDescriptorLike {
   ns: string
@@ -101,8 +142,8 @@ function serviceOf<T>(ctx: Context, name: string): T | undefined {
   }
 }
 
-/** 读取当前 provider 配置里的调用 ID，供目录弹层回显已选模型。 */
-export function currentModelIds(ctx: Context, providerId = GOOFTOKEN_PROVIDER_ID): string[] {
+/** 读取当前各协议 provider 里的调用 ID，供目录弹层回显已选模型。 */
+export function currentModelIds(ctx: Context): string[] {
   const settings = serviceOf<SettingsLike>(ctx, 'settings')
   if (!settings?.describe) return []
   let value: unknown
@@ -112,13 +153,16 @@ export function currentModelIds(ctx: Context, providerId = GOOFTOKEN_PROVIDER_ID
     return []
   }
   if (!isDict(value) || !isDict(value.providers)) return []
-  const provider = value.providers[providerId]
-  if (!isDict(provider) || !Array.isArray(provider.models)) return []
+  const providerIds = [...GOOFTOKEN_PROVIDER_ROUTES.map(route => route.id), GOOFTOKEN_LEGACY_PROVIDER_ID]
   const ids: string[] = []
-  for (const model of provider.models) {
-    if (!isDict(model)) continue
-    const id = typeof model.id === 'string' ? model.id.trim() : ''
-    if (id && !ids.includes(id)) ids.push(id)
+  for (const providerId of providerIds) {
+    const provider = value.providers[providerId]
+    if (!isDict(provider) || !Array.isArray(provider.models)) continue
+    for (const model of provider.models) {
+      if (!isDict(model)) continue
+      const id = typeof model.id === 'string' ? model.id.trim() : ''
+      if (id && !ids.includes(id)) ids.push(id)
+    }
   }
   return ids
 }
@@ -199,39 +243,96 @@ function isImageBaseModel(base: string): boolean {
   return base.startsWith('gpt-image-') || base.startsWith('grok-imagine-image') || base.endsWith('-image')
 }
 
-/** baseModel 前缀 → 推理档位，顺序即优先顺序。 */
-const REASONING_LEVEL_FAMILIES: ReadonlyArray<readonly [readonly string[], readonly string[]]> = [
-  [['claude-'], ['low', 'medium', 'high', 'xhigh', 'max']],
-  [['deepseek-'], ['low', 'high', 'max']],
-  [['gemini-'], ['low', 'medium', 'high', 'xhigh']],
-  [['gpt-', 'codex-'], ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']],
-  [['kimi-', 'moonshot-', 'glm-'], ['low', 'high', 'max']],
-  [['minimax-'], ['low', 'medium', 'high', 'xhigh', 'max']],
-  [['grok-'], ['low', 'medium', 'high', 'xhigh']],
-  [['hy4', 'mimo-', 'ling-', 'muse-'], ['low', 'medium', 'high']],
+interface ModelFamily {
+  prefixes: readonly string[]
+  /** 思考档位；同时作为协议归属的硬编码依据。 */
+  reasoning: readonly string[]
+  protocol: ModelProtocol
+}
+
+/** baseModel 前缀 → 思考档位与协议归属，顺序即优先顺序。 */
+const MODEL_FAMILIES: readonly ModelFamily[] = [
+  {
+    prefixes: ['claude'],
+    reasoning: ['low', 'medium', 'high', 'xhigh', 'max'],
+    protocol: 'anthropic-messages',
+  },
+  {
+    prefixes: ['deepseek'],
+    reasoning: ['low', 'high', 'max'],
+    protocol: 'openai-completions',
+  },
+  {
+    prefixes: ['gemini-4-hydrogen', 'gemini-4-neon'],
+    reasoning: ['low', 'medium', 'high', 'xhigh'],
+    protocol: 'openai-responses',
+  },
+  {
+    prefixes: ['gemini'],
+    reasoning: ['low', 'medium', 'high'],
+    protocol: 'openai-responses',
+  },
+  {
+    prefixes: ['gpt'],
+    reasoning: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    protocol: 'openai-responses',
+  },
+  {
+    prefixes: ['kimi', 'glm'],
+    reasoning: ['low', 'high', 'max'],
+    protocol: 'openai-completions',
+  },
+  {
+    prefixes: ['minimax', 'step', 'hy4', 'mimo', 'ling'],
+    reasoning: ['low', 'medium', 'high', 'xhigh', 'max'],
+    protocol: 'openai-completions',
+  },
+  {
+    prefixes: ['grok'],
+    reasoning: ['low', 'medium', 'high', 'xhigh'],
+    protocol: 'openai-completions',
+  },
+  {
+    prefixes: ['muse'],
+    reasoning: ['low', 'medium', 'high', 'xhigh', 'max'],
+    protocol: 'openai-responses',
+  },
 ]
+
+/** 未知模型的思考档位回退，与 Chat Completions 的默认能力对齐。 */
+const FALLBACK_REASONING: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max']
+
+function modelFamily(baseModel: string): ModelFamily | undefined {
+  const base = baseModel.trim().toLowerCase()
+  return MODEL_FAMILIES.find(family => family.prefixes.some(prefix => base.startsWith(prefix)))
+}
 
 /**
  * baseModel → DSH 的推理档位声明。
- * 非推理模型返回 false 以去掉档位菜单；未知模型返回 undefined，保留宿主目录判断。
+ * 图片模型返回 false 以去掉档位菜单；未知模型按 Chat Completions 档位回退。
  */
 export function modelReasoningEfforts(
   model: Pick<GatewayModel, 'baseModel'>,
-): false | Record<string, string | null> | undefined {
-  const base = model.baseModel.trim().toLowerCase()
-  if (isImageBaseModel(base)) return false
-  for (const [prefixes, levels] of REASONING_LEVEL_FAMILIES) {
-    if (!prefixes.some(prefix => base.startsWith(prefix))) continue
-    const efforts: Record<string, string | null> = { off: null }
-    for (const level of levels) efforts[level] = level
-    return efforts
-  }
-  return undefined
+): false | Record<string, string | null> {
+  if (isImageBaseModel(model.baseModel.trim().toLowerCase())) return false
+  const family = modelFamily(model.baseModel)
+  const levels = family?.reasoning ?? FALLBACK_REASONING
+  const efforts: Record<string, string | null> = { off: null }
+  for (const level of levels) efforts[level] = level
+  return efforts
 }
 
-function protocolBase(gatewayBaseUrl: string, protocol: ModelProtocol): string {
+/**
+ * baseModel → 网关协议，据此写入对应 provider。
+ * 未知模型回退到 Chat Completions（网关兼容面最广）。
+ */
+export function modelProtocol(model: Pick<GatewayModel, 'baseModel'>): ModelProtocol {
+  return modelFamily(model.baseModel)?.protocol ?? 'openai-completions'
+}
+
+function providerBase(gatewayBaseUrl: string, route: ProviderRoute): string {
   const base = gatewayBaseUrl.replace(/\/+$/, '')
-  return protocol === 'openai-completions' ? `${base}/v1` : base
+  return `${base}${route.apiPath}`
 }
 
 async function writeSettings(settings: SettingsLike, ns: string, ops: readonly SettingsPathOp[]): Promise<void> {
@@ -250,13 +351,16 @@ async function writeSettings(settings: SettingsLike, ns: string, ops: readonly S
   }
 }
 
-async function waitForProvider(llm: LlmLike | undefined, providerId: string, log: Logger): Promise<boolean> {
-  if (!llm) return false
+async function waitForProviders(llm: LlmLike | undefined, providerIds: readonly string[], log: Logger): Promise<boolean> {
+  if (!llm || providerIds.length === 0) return false
+  const wanted = new Set(providerIds)
   for (let attempt = 0; attempt < 20; attempt += 1) {
-    if (llm.listProviders().some(provider => provider.id === providerId)) return true
+    const listed = new Set(llm.listProviders().map(provider => provider.id))
+    if ([...wanted].every(id => listed.has(id))) return true
     await new Promise(resolve => setTimeout(resolve, 250))
   }
-  log.warn(`provider "${providerId}" 尚未出现在 ctx.llm.listProviders() 中`)
+  const missing = providerIds.filter(id => !llm.listProviders().some(provider => provider.id === id))
+  log.warn(`provider ${missing.map(id => `"${id}"`).join('、')} 尚未出现在 ctx.llm.listProviders() 中`)
   return false
 }
 
@@ -267,10 +371,18 @@ export interface ApplySetupInput {
   targets: SetupTargets
   /** 只在配置模型时需要；仅配置搜索时可为空。 */
   selection?: ModelSelection
-  config: ResolvedConfig
   account: AccountRecord
   store: CredentialStore
   keepDefault?: boolean
+}
+
+function modelProfile(model: GatewayModel): Record<string, unknown> {
+  const profile: Record<string, unknown> = { id: model.id, name: modelName(model) }
+  const modality = modelInput(model)
+  if (modality) profile.input = modality
+  const reasoningEfforts = modelReasoningEfforts(model)
+  if (reasoningEfforts !== false) profile.reasoningEfforts = reasoningEfforts
+  return profile
 }
 
 /** 写入所选目标（模型和/或搜索）；两项彼此独立，单项失败不阻断另一项。 */
@@ -297,39 +409,60 @@ export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logg
   const notes: string[] = []
   let modelsConfigured = false
   let modelCount = 0
+  let defaultProviderId: string | undefined
+  let providerIds: string[] = []
   let modelsError: unknown
   let searchConfigured = false
   let searchError: unknown
 
   if (input.targets.models) {
     try {
-      const provider = {
-        displayName: GOOFTOKEN_PROVIDER_NAME,
-        api: input.config.modelProtocol,
-        baseURL: protocolBase(input.gatewayBaseUrl, input.config.modelProtocol),
-        apiKeyEnv: GOOFTOKEN_CREDENTIAL_REF,
-        models: chosen.map((model) => {
-          const profile: Record<string, unknown> = { id: model.id, name: modelName(model) }
-          const modality = modelInput(model)
-          if (modality) profile.input = modality
-          const reasoningEfforts = modelReasoningEfforts({ baseModel: model.baseModel })
-          if (reasoningEfforts !== undefined) profile.reasoningEfforts = reasoningEfforts
-          return profile
-        }),
+      const grouped = new Map<ModelProtocol, GatewayModel[]>()
+      for (const model of chosen) {
+        const api = modelProtocol(model)
+        const bucket = grouped.get(api)
+        if (bucket) bucket.push(model)
+        else grouped.set(api, [model])
       }
-      await writeSettings(settings, 'llm-pi-ai', [
-        { op: 'set', path: ['providers', GOOFTOKEN_PROVIDER_ID], value: provider },
-      ])
+      const configuredRoutes = GOOFTOKEN_PROVIDER_ROUTES.filter(route => (grouped.get(route.api)?.length ?? 0) > 0)
+      const ops: SettingsPathOp[] = GOOFTOKEN_PROVIDER_ROUTES.map((route) => {
+        const models = grouped.get(route.api)
+        if (!models || models.length === 0) {
+          return { op: 'unset', path: ['providers', route.id] }
+        }
+        return {
+          op: 'set',
+          path: ['providers', route.id],
+          value: {
+            displayName: route.displayName,
+            api: route.api,
+            baseURL: providerBase(input.gatewayBaseUrl, route),
+            apiKeyEnv: GOOFTOKEN_CREDENTIAL_REF,
+            models: models.map(modelProfile),
+          },
+        }
+      })
+      // 旧版把所有模型写进单个 provider，拆分后清理掉，避免重复且协议错误。
+      ops.push({ op: 'unset', path: ['providers', GOOFTOKEN_LEGACY_PROVIDER_ID] })
+      await writeSettings(settings, 'llm-pi-ai', ops)
+
+      const defaultModelId = input.selection!.defaultModel
+      const defaultRoute = configuredRoutes.find(route =>
+        grouped.get(route.api)?.some(model => model.id === defaultModelId),
+      ) ?? configuredRoutes[0]
+      if (!defaultRoute) throw new SetupError('SETUP_NO_MODELS', '没有匹配到可写入的模型 ID。')
+      defaultProviderId = defaultRoute.id
+      providerIds = configuredRoutes.map(route => route.id)
 
       const llm = serviceOf<LlmLike>(ctx, 'llm')
-      await waitForProvider(llm, GOOFTOKEN_PROVIDER_ID, log)
+      await waitForProviders(llm, providerIds, log)
       if (!input.keepDefault) {
         const defaultModel = serviceOf<AgentDefaultModelLike>(ctx, 'agentDefaultModel')
         if (!defaultModel) {
           notes.push('当前 DSH 没有 agentDefaultModel 服务，默认模型未切换。')
         } else {
           try {
-            await defaultModel.saveSelection({ provider: GOOFTOKEN_PROVIDER_ID, model: input.selection!.defaultModel })
+            await defaultModel.saveSelection({ provider: defaultRoute.id, model: defaultModelId })
           } catch (error) {
             notes.push(`默认模型未切换：${error instanceof Error ? error.message : String(error)}`)
           }
@@ -374,15 +507,16 @@ export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logg
     gatewayBaseUrl: input.gatewayBaseUrl,
     configuredAt: Date.now(),
   }
-  if (input.targets.models) {
-    account.providerId = GOOFTOKEN_PROVIDER_ID
+  if (input.targets.models && modelsConfigured && !input.keepDefault) {
+    account.providerId = defaultProviderId
     account.model = input.selection!.defaultModel
   }
   if (input.targets.search) account.searchConfigured = searchConfigured
   await input.store.saveAccount(account)
 
   return {
-    providerId: GOOFTOKEN_PROVIDER_ID,
+    defaultProviderId,
+    providerIds,
     targets: input.targets,
     modelsConfigured,
     modelCount,

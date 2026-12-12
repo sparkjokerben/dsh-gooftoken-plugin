@@ -12,7 +12,7 @@ DeepSeek Harness 插件：在左侧侧栏提供「若智词元」面板，用 OI
   - **远控**：宿主级总开关、新会话自动共享、回合结束/审批通知、宿主标题、共享会话开关（只列出未归档会话）、待批准设备与已配对设备管理。
 - **登录后自动续期**：登录态保存在宿主凭据库并可自动刷新；面板轮询登录状态，浏览器确认短码后自动进入已登录视图。
 - **一键配置**：面板读取模型目录后，模型与搜索两项独立写入、分别报告，一项失败不影响另一项：
-  - `llm-pi-ai.providers.gooftoken`（模型 provider）与 `agentDefaultModel` 默认模型
+  - `llm-pi-ai.providers.gooftoken-anthropic` / `gooftoken-chat` / `gooftoken-response` / `gooftoken-gemini`（按模型族硬编码的协议自动拆分）与 `agentDefaultModel` 默认模型
   - `web.searchProvider = deepseek-official`、`web-search-deepseek.baseURL/apiKeyEnv/model`（`model` 固定 `gt-search`）
 - **远控**：保留中继隧道、按 session 共享、宿主级 E2EE、WebUI 全量代理、小程序配对与通知。
 
@@ -52,18 +52,24 @@ GoofToken 的调用 ID 是「公开模型 + 档位后缀」，例如 `deepseek-v
 
 1. 读取 `/v1/models`（已按当前账号过滤），按 base model 分组；
 2. 按 base model 展示档位，默认勾选每个模型的推荐档位；
-3. 只把选中的真实调用 ID 写入 provider；图片输入（`input`）按目录能力推导，推理档位（`reasoningEfforts`）按 base model 前缀在插件内硬编码：图片模型显式关闭档位，未知模型交给宿主目录判断。
+3. 按模型族协议把选中的真实调用 ID 写入四个 provider（`gooftoken-anthropic`、`gooftoken-chat`、`gooftoken-response`、`gooftoken-gemini`）；图片输入（`input`）按目录能力推导，推理档位（`reasoningEfforts`）与协议归属都按 base model 前缀在插件内硬编码：图片模型显式关闭档位，未知模型回退 Chat Completions 并声明 low / medium / high / xhigh / max 档位。
 
-内置档位（均含 `off`）：
+四个 provider 都指向同一个网关，只是 `api`/`baseURL` 不同（Anthropic 用根路径，Chat/Responses 用 `/v1`，Gemini 用 `/v1beta`）；旧版单 provider `gooftoken` 会在保存时清理。
 
-- `claude-*`：low / medium / high / xhigh / max
-- `deepseek-*`：low / high / max
-- `gemini-*`：low / medium / high / xhigh
-- `gpt-*`、`codex-*`：minimal / low / medium / high / xhigh / max
-- `kimi-*`、`moonshot-*`、`glm-*`：low / high / max
-- `minimax-*`：low / medium / high / xhigh / max
-- `grok-*`：low / medium / high / xhigh
-- 其余已知推理模型族：low / medium / high
+协议归属与内置档位（均含 `off`）：
+
+| base model 前缀 | 协议 provider | 内置档位 |
+| --- | --- | --- |
+| `claude` | `gooftoken-anthropic` | low / medium / high / xhigh / max |
+| `deepseek` | `gooftoken-chat` | low / high / max |
+| `gemini-4-hydrogen`、`gemini-4-neon` | `gooftoken-response` | low / medium / high / xhigh |
+| `gemini` | `gooftoken-response` | low / medium / high |
+| `gpt` | `gooftoken-response` | minimal / low / medium / high / xhigh / max |
+| `kimi`、`glm` | `gooftoken-chat` | low / high / max |
+| `minimax`、`step`、`hy4`、`mimo`、`ling` | `gooftoken-chat` | low / medium / high / xhigh / max |
+| `grok` | `gooftoken-chat` | low / medium / high / xhigh |
+| `muse` | `gooftoken-response` | low / medium / high / xhigh / max |
+| 未知模型 | `gooftoken-chat` | low / medium / high / xhigh / max |
 
 网页搜索固定使用 `gt-search`，与所选模型无关；网关把它当作 DSH 原生 web_search 辅助请求，直接执行搜索并返回原生搜索块，不消耗所选模型的额度。只启用搜索时不会改动模型 provider。
 
@@ -79,7 +85,6 @@ bundle 配置只保留部署与默认值；宿主级开关由面板写入凭据�
 | `nodeName` | `''` | 宿主默认显示名；面板「宿主标题」可覆盖 |
 | `notifyOnTurnEnd` / `notifyOnApproval` | `true` | 通知默认值；面板开关会覆盖 |
 | `webuiE2ee` | `true` | WebUI 数据面 E2EE；失败回退明文 |
-| `modelProtocol` | `anthropic-messages` | 模型网关协议，可切 `openai-completions` |
 | `defaultModel` | `''` | 空 = 从用户选中的模型中自动挑 |
 
 面板写入的宿主开关：`remoteEnabled`（远控总开关）、`autoShare`（新会话自动共享）、`notifyOnTurnEnd`、`notifyOnApproval`。
