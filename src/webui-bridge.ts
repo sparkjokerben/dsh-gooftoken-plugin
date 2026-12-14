@@ -639,11 +639,54 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     return seconds
   }
 
-  async function fetchOwnerCookie(): Promise<string> {
+  /** DSH 0.2.2-rc.5 由 connection.authenticatedUrl 签发认证 URL；0.3+ 改由认证插件通过入口 URL 事件贡献。 */
+  function authenticatedEntryUrl(base: string): string | undefined {
+    const webServer = webServerNow()
+    const host = ctx as unknown as {
+      emit?: (thisArg: unknown, name: string, ...args: unknown[]) => unknown
+    }
+    if (webServer === undefined || typeof host.emit !== 'function') return undefined
+    const entries: Array<{ url?: unknown }> = []
+    try {
+      host.emit(webServer, 'webserver/entry-url', base, entries)
+    } catch {
+      return undefined
+    }
+    let origin: string
+    try {
+      origin = new URL(base).origin
+    } catch {
+      return undefined
+    }
+    for (const entry of entries) {
+      if (entry === null || typeof entry !== 'object' || typeof entry.url !== 'string' || entry.url === base) continue
+      try {
+        if (new URL(entry.url).origin === origin) return entry.url
+      } catch {
+        // 非 URL 的贡献条目忽略。
+      }
+    }
+    return undefined
+  }
+
+  /** 优先使用旧版 connection.authenticatedUrl；不存在或不可用时回退新版入口 URL 事件。 */
+  function authenticatedUrl(base: string): string | undefined {
     const connection = connectionNow()
-    if (!connection?.authenticatedUrl) throw new Error('connection service is unavailable')
+    if (typeof connection?.authenticatedUrl === 'function') {
+      try {
+        const url = connection.authenticatedUrl(base)
+        if (typeof url === 'string' && url.length > 0) return url
+      } catch {
+        // connection 不可用时回退入口 URL 事件。
+      }
+    }
+    return authenticatedEntryUrl(base)
+  }
+
+  async function fetchOwnerCookie(): Promise<string> {
     const base = new URL('/', requireOrigin()).href
-    const url = connection.authenticatedUrl(base)
+    const url = authenticatedUrl(base)
+    if (url === undefined) throw new Error('no authenticated entry URL is available')
     const response = await fetch(url, { redirect: 'manual', headers: { accept: 'text/html' } })
     const raw = setCookieList(response.headers)
     await response.body?.cancel().catch(() => undefined)

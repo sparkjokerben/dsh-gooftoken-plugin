@@ -34,6 +34,15 @@ describe('package metadata', () => {
     }
   })
 
+  it('declares a detail document that exists per locale', () => {
+    for (const locale of ['en', 'zh']) {
+      const meta = readJson(`locale/${locale}.json`).meta
+      expect(meta.detail).toBe(locale === 'zh' ? 'docs/DETAIL.zh.md' : 'docs/DETAIL.md')
+      const text = readFileSync(fileURLToPath(new URL(`../${meta.detail}`, import.meta.url)), 'utf8')
+      expect(text.trim().length).toBeGreaterThan(0)
+    }
+  })
+
   it('exports runtime, client, crypto, locale and icon resources', () => {
     const manifest = readJson('package.json')
     expect(manifest.exports['.']).toBeDefined()
@@ -45,7 +54,7 @@ describe('package metadata', () => {
     expect(manifest.dsh.client.platform).toBe('web')
     expect(manifest.dsh.client.inject).toContain('@deepseek-ai/dsh-client-ui-layout')
     expect(manifest.dsh.client.inject).toContain('@deepseek-ai/dsh-client-ui-sidebar')
-    for (const file of ['lib', 'locale', 'assets', 'cordis.patch.yml', 'README.md', 'LICENSE']) {
+    for (const file of ['lib', 'locale', 'docs', 'assets', 'cordis.patch.yml', 'README.md', 'LICENSE']) {
       expect(manifest.files).toContain(file)
     }
   })

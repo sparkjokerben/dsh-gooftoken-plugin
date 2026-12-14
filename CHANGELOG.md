@@ -1,3 +1,18 @@
+## 1.2.2 (2026-12-14)
+
+### 🩹 Fixes
+
+- **gooftoken-plugin:** 修复插件重载测试的 lint 报错 ([f48dbaf924](https://github.com/sparkjokerben/gooftoken/commit/f48dbaf924))
+- **gooftoken-plugin:** 修正 0.2.3 预发布版插件图传输选择 ([03c7583751](https://github.com/sparkjokerben/gooftoken/commit/03c7583751))
+- **gooftoken-plugin:** 兼容旧版插件图 SSE 监听 ([5d986fa6f4](https://github.com/sparkjokerben/gooftoken/commit/5d986fa6f4))
+- **gooftoken-plugin:** 兼容旧版 owner 认证 URL ([ec388bf1d2](https://github.com/sparkjokerben/gooftoken/commit/ec388bf1d2))
+- **gooftoken-plugin:** 改用 pluginEvents Remote 流监听插件图 ([327b61ca13](https://github.com/sparkjokerben/gooftoken/commit/327b61ca13))
+- **gooftoken-plugin:** 改用入口 URL 事件获取 owner 认证 ([1d43a7020b](https://github.com/sparkjokerben/gooftoken/commit/1d43a7020b))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.2.1 (2026-12-12)
 
 ### 🚀 Features

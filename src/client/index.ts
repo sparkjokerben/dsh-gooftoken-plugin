@@ -19,7 +19,7 @@ import {
   servedThroughRelay,
   shortId,
 } from './control.js'
-import { watchPluginGraphReload, type PluginEventSourceLike } from './plugin-reload.js'
+import { pluginReloadTransport, watchPluginGraphReload, type PluginEventSourceLike } from './plugin-reload.js'
 import { createSharedSessionStore, normalizeSharedSessionIds } from './shared-sessions.js'
 import { registerGoofTokenPanel } from './panel/index.js'
 
@@ -443,24 +443,52 @@ function registerPairingPrompt(ctx: Context): void {
 /* 插件图变化后整页重载                                                          */
 /* -------------------------------------------------------------------------- */
 
-function registerPluginReload(ctx: Context): void {
+interface PluginEventsServiceLike {
+  follow(signal: AbortSignal): AsyncIterable<unknown>
+}
+
+function pluginEventsService(scope: Context): PluginEventsServiceLike | undefined {
+  try {
+    const read = (scope as unknown as { get?: (name: string) => unknown }).get
+    const service = typeof read === 'function' ? read.call(scope, 'remote.pluginEvents') : undefined
+    if (service === null || typeof service !== 'object') return undefined
+    const follow = (service as { follow?: unknown }).follow
+    if (typeof follow !== 'function') return undefined
+    return { follow: (signal) => follow.call(service, signal) as AsyncIterable<unknown> }
+  } catch {
+    return undefined
+  }
+}
+
+function bootReleaseVersion(): unknown {
+  try {
+    const boot = globalThis as unknown as { __DSH_BOOT__?: { release?: { version?: unknown } } }
+    return boot.__DSH_BOOT__?.release?.version
+  } catch {
+    return undefined
+  }
+}
+
+function reloadPage(): void {
+  try {
+    const page = globalThis as unknown as { location?: { reload?: () => void } }
+    page.location?.reload?.()
+  } catch {
+    // 某些 WebView 禁止 reload 时保持当前页面。
+  }
+}
+
+function registerSsePluginReload(ctx: Context): void {
   const host = ctx as unknown as { effect?(run: () => unknown, label?: string): unknown }
   const start = (): (() => void) => {
     const scope = globalThis as unknown as {
       EventSource?: new (url: string) => PluginEventSourceLike
-      location?: { reload?: () => void }
     }
     const Ctor = scope.EventSource
     if (typeof Ctor !== 'function') return () => undefined
     return watchPluginGraphReload({
       createEventSource: () => new Ctor('plugins/events'),
-      reload: () => {
-        try {
-          scope.location?.reload?.()
-        } catch {
-          // 某些 WebView 禁止 reload 时保持当前页面。
-        }
-      },
+      reload: reloadPage,
     })
   }
   try {
@@ -469,6 +497,57 @@ function registerPluginReload(ctx: Context): void {
   } catch {
     // 没有 effect 能力时仍打开订阅，卸载清理交给页面生命周期。
   }
+}
+
+function registerRemotePluginReload(ctx: Context): void {
+  const host = ctx as unknown as {
+    inject?(deps: string[], callback: (scope: Context) => void): unknown
+  }
+  const start = (scope: Context): void => {
+    const events = pluginEventsService(scope)
+    if (events === undefined) return
+    const startWatch = (): (() => void) => watchPluginGraphReload({
+      follow: (signal) => events.follow(signal),
+      reload: reloadPage,
+    })
+    const access = (() => {
+      try {
+        const read = (scope as unknown as { get?: (name: string) => unknown }).get
+        return typeof read === 'function' ? read.call(scope, 'remoteAccess') : undefined
+      } catch {
+        return undefined
+      }
+    })() as { whenAccess?: (action: string, callback: () => () => void) => () => void } | undefined
+    if (typeof access?.whenAccess === 'function') {
+      try {
+        access.whenAccess('pluginEvents/follow', startWatch)
+        return
+      } catch {
+        // 访问控制不可用时退回直接跟随。
+      }
+    }
+    const stop = startWatch()
+    const scopeHost = scope as unknown as { effect?(run: () => unknown, label?: string): unknown }
+    try {
+      if (typeof scopeHost.effect === 'function') {
+        scopeHost.effect(() => stop, 'dsh-gooftoken-plugin: reload on plugin changes')
+      }
+    } catch {
+      stop()
+    }
+  }
+  try {
+    if (typeof host.inject === 'function') host.inject(['remote', 'remote.pluginEvents', 'remoteAccess'], start)
+    else start(ctx)
+  } catch {
+    // 远程服务不可用时不影响面板与远控本身。
+  }
+}
+
+function registerPluginReload(ctx: Context): void {
+  const transport = pluginReloadTransport(bootReleaseVersion()) ?? (pluginEventsService(ctx) ? 'remote' : 'sse')
+  if (transport === 'sse') registerSsePluginReload(ctx)
+  else registerRemotePluginReload(ctx)
 }
 
 export function apply(ctx: Context): void {

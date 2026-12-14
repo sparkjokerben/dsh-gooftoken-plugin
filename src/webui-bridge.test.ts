@@ -79,7 +79,12 @@ interface BridgeHarness {
   sockets: WsSocket[]
 }
 
-async function createHarness(overrides: Partial<WebUiBridgeDeps> = {}): Promise<BridgeHarness> {
+type HarnessAuthMode = 'entry-url' | 'connection' | 'both' | 'connection-error' | 'none'
+
+async function createHarness(
+  overrides: Partial<WebUiBridgeDeps> = {},
+  auth: HarnessAuthMode = 'entry-url',
+): Promise<BridgeHarness> {
   const state = {
     cookie: '',
     method: '',
@@ -206,14 +211,29 @@ async function createHarness(overrides: Partial<WebUiBridgeDeps> = {}): Promise<
   } as unknown as Tunnel
   const services: Record<string, unknown> = {
     webServer: { getOrigin: () => origin, protocol: 'http:', host: '127.0.0.1', port },
-    connection: {
-      authenticatedUrl: (base: string) => `${base}?token=t`,
-    },
   }
+  if (auth === 'connection' || auth === 'both' || auth === 'connection-error') {
+    services.connection = {
+      authenticatedUrl: (base: string) => {
+        if (auth === 'connection-error') throw new Error('connection unavailable')
+        return `${base}?token=t`
+      },
+    }
+  }
+  const entryUrlEnabled = auth !== 'connection' && auth !== 'none'
   const ctx = {
     get(name: string) {
       return services[name]
     },
+    ...(entryUrlEnabled
+      ? {
+          emit(subject: unknown, name: string, ...args: unknown[]) {
+            if (subject !== services.webServer || name !== 'webserver/entry-url') return
+            const [base, entries] = args as [string, Array<{ label: string; url: string; open: boolean }>]
+            entries.push({ label: 'dsh web', url: `${base}?token=${auth === 'both' ? 'wrong' : 't'}`, open: true })
+          },
+        }
+      : {}),
   } as unknown as Context
   const keys = createWebUiKeyRegistry()
   const deps: WebUiBridgeDeps = {
@@ -558,6 +578,77 @@ describe('webui bridge', () => {
     expect(echoed).toMatchObject({ status: 200, hasBody: true })
     expect(harness.state.method).toBe('POST')
     expect(bodyOf(harness, 2)).toBe('hello world')
+  })
+
+  it('authenticates through connection.authenticatedUrl when entry-url events are unavailable', async () => {
+    const harness = await createHarness({}, 'connection')
+    harness.bridge.handleText({
+      t: 'http.req',
+      streamId: 101,
+      method: 'GET',
+      path: '/page',
+      query: '',
+      headers: { accept: ['text/html'] },
+      hasBody: false,
+    })
+    const response = await waitForHttp(harness, 101)
+    expect(response).toMatchObject({ status: 200, hasBody: true })
+    expect(bodyOf(harness, 101)).toContain('data-gt-remote-webui="base"')
+    expect(harness.state.cookie).toContain('dsh-auth-test=secret')
+    expect(harness.state.requests).toContain('/?token=t')
+  })
+
+  it('prefers connection.authenticatedUrl over entry-url events when both are available', async () => {
+    const harness = await createHarness({}, 'both')
+    harness.bridge.handleText({
+      t: 'http.req',
+      streamId: 102,
+      method: 'GET',
+      path: '/page',
+      query: '',
+      headers: { accept: ['text/html'] },
+      hasBody: false,
+    })
+    const response = await waitForHttp(harness, 102)
+    expect(response).toMatchObject({ status: 200, hasBody: true })
+    expect(harness.state.cookie).toContain('dsh-auth-test=secret')
+    expect(harness.state.requests).toContain('/?token=t')
+    expect(harness.state.requests).not.toContain('/?token=wrong')
+  })
+
+  it('falls back to entry-url events when connection.authenticatedUrl fails', async () => {
+    const harness = await createHarness({}, 'connection-error')
+    harness.bridge.handleText({
+      t: 'http.req',
+      streamId: 103,
+      method: 'GET',
+      path: '/page',
+      query: '',
+      headers: { accept: ['text/html'] },
+      hasBody: false,
+    })
+    const response = await waitForHttp(harness, 103)
+    expect(response).toMatchObject({ status: 200, hasBody: true })
+    expect(harness.state.cookie).toContain('dsh-auth-test=secret')
+  })
+
+  it('aborts the request when no authenticated URL is available', async () => {
+    const harness = await createHarness({}, 'none')
+    harness.bridge.handleText({
+      t: 'http.req',
+      streamId: 104,
+      method: 'GET',
+      path: '/page',
+      query: '',
+      headers: {},
+      hasBody: false,
+    })
+    await vi.waitFor(
+      () => {
+        expect(harness.text.some((frame) => frame.t === 'http.abort' && frame.streamId === 104)).toBe(true)
+      },
+      { timeout: 3000 },
+    )
   })
 
   it('blocks the first prompt on a blank shared session when the quota is full', async () => {
@@ -1314,7 +1405,7 @@ describe('webui bridge', () => {
     expect(framesFor(harness, 51, BINARY_KIND_WS_TEXT)).toHaveLength(0)
   })
 
-  it('reports upstream failures when webServer/connection are unavailable', async () => {
+  it('reports upstream failures when webServer is unavailable', async () => {
     const ctx = { get: () => undefined } as unknown as Context
     const deps: WebUiBridgeDeps = {
       tunnel: {
