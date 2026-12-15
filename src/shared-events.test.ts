@@ -13,6 +13,8 @@ const LOG: Logger = {
   error: () => undefined,
 }
 
+const OWNER_PEER = { principal: { kind: 'owner' } }
+
 class FakeResponse extends EventEmitter {
   status = 0
   headers: Record<string, string> = {}
@@ -44,9 +46,11 @@ function setup(options: { admitted?: boolean; shared?: () => readonly string[] }
   const routes: Array<{
     kind: string
     path: string
-    handler(req: unknown, res: unknown): void
+    auth?: string
+    handler(req: unknown, res: unknown, peer?: unknown): void
   }> = []
   const unregister = vi.fn()
+  const admit = vi.fn(() => (options.admitted === false ? { rejection: 401 } : { peer: OWNER_PEER }))
   const services: Record<string, unknown> = {
     webServer: {
       register(route: (typeof routes)[number]) {
@@ -55,7 +59,7 @@ function setup(options: { admitted?: boolean; shared?: () => readonly string[] }
       },
     },
     connection: {
-      admit: () => (options.admitted === false ? { rejection: 401 } : { peer: {} }),
+      admit,
     },
   }
   const ctx = {
@@ -67,7 +71,7 @@ function setup(options: { admitted?: boolean; shared?: () => readonly string[] }
     shared: options.shared ?? (() => ['s1']),
     log: LOG,
   })
-  return { routes, unregister, hub }
+  return { routes, unregister, hub, admit }
 }
 
 function request(method = 'GET'): EventEmitter & { method: string; headers: Record<string, string> } {
@@ -77,7 +81,18 @@ function request(method = 'GET'): EventEmitter & { method: string; headers: Reco
   return req
 }
 
-function connect(route: { handler(req: unknown, res: unknown): void }, method = 'GET') {
+function connect(
+  route: { handler(req: unknown, res: unknown, peer?: unknown): void },
+  method = 'GET',
+  peer: unknown = OWNER_PEER,
+) {
+  const req = request(method)
+  const res = new FakeResponse()
+  route.handler(req, res, peer)
+  return { req, res }
+}
+
+function connectLegacy(route: { handler(req: unknown, res: unknown): void }, method = 'GET') {
   const req = request(method)
   const res = new FakeResponse()
   route.handler(req, res)
@@ -86,9 +101,10 @@ function connect(route: { handler(req: unknown, res: unknown): void }, method = 
 
 describe('shared session SSE', () => {
   it('sends the current snapshot on connect and broadcasts changes', () => {
-    const { routes, hub } = setup()
+    const { routes, hub, admit } = setup()
     expect(routes[0]?.kind).toBe('exact')
     expect(routes[0]?.path).toBe(SHARED_EVENTS_PATH)
+    expect(routes[0]?.auth).toBe('required')
 
     const { res } = connect(routes[0]!)
     expect(res.status).toBe(200)
@@ -97,13 +113,28 @@ describe('shared session SSE', () => {
 
     hub.publish(['s2', 's3'])
     expect(res.chunks.join('')).toContain('"sessions":["s2","s3"]')
+    expect(admit).not.toHaveBeenCalled()
   })
 
-  it('rejects unauthorized clients and non-GET requests', () => {
+  it('accepts an owner peer returned by the legacy connection.admit path', () => {
+    const { routes, admit } = setup()
+    const { res } = connectLegacy(routes[0]!)
+    expect(res.status).toBe(200)
+    expect(admit).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects non-owner peers, legacy unauthorized clients, and non-GET requests', () => {
+    const nonOwner = setup()
+    const forbidden = connect(nonOwner.routes[0]!, 'GET', { principal: { kind: 'remote' } })
+    expect(forbidden.res.status).toBe(403)
+    expect(forbidden.res.chunks).toEqual([])
+    expect(nonOwner.admit).not.toHaveBeenCalled()
+
     const unauthorized = setup({ admitted: false })
-    const bad = connect(unauthorized.routes[0]!)
+    const bad = connectLegacy(unauthorized.routes[0]!)
     expect(bad.res.status).toBe(401)
     expect(bad.res.chunks).toEqual([])
+    expect(unauthorized.admit).toHaveBeenCalledTimes(1)
 
     const normal = setup()
     const post = connect(normal.routes[0]!, 'POST')

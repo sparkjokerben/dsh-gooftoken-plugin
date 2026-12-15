@@ -47,6 +47,7 @@ import { fetchGatewayUsage, GatewayUsageError, type GatewayUsage } from './usage
 import type { HelloAckFrame, SessionSummary, StateSyncFrame } from './tunnel-protocol.js'
 import { createWebUiBridge, type WebUiBridge } from './webui-bridge.js'
 import { createWebUiKeyRegistry } from './webui-keys.js'
+import { resolveDshVersion } from './dsh-version.js'
 
 export { Config, DEFAULT_CONFIG } from './config.js'
 export type { Logger } from './config.js'
@@ -66,7 +67,6 @@ function readPluginVersion(): string {
 }
 
 const PLUGIN_VERSION = readPluginVersion()
-const DSH_VERSION = process.env.DSH_VERSION?.trim() || 'unknown'
 
 type ResumeAction = { kind: 'session'; sessionId: string }
 
@@ -94,8 +94,9 @@ function messageOf(value: unknown): string {
 /** 有 TTY 且非 SSH/CI 时直接用系统默认浏览器打开设备授权页。 */
 function openExternalUrl(url: string): void {
   const platform = process.platform
-  const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'cmd' : 'xdg-open'
-  const args = platform === 'win32' ? ['/c', 'start', '', url] : [url]
+  // Never route a URL through `cmd /c start`: a query string containing `&` is a shell separator.
+  const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'rundll32' : 'xdg-open'
+  const args = platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url]
   try {
     const child = spawn(command, args, { stdio: 'ignore', detached: true })
     child.on('error', () => undefined)
@@ -132,6 +133,7 @@ function loginFailureMessage(code: string, raw: string): string {
 }
 
 export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
+  const dshVersion = resolveDshVersion(ctx)
   const cordisLogger = ctx.logger('dsh-gooftoken-plugin')
   const emit = (method: 'debug' | 'info' | 'warn' | 'error') => (...args: unknown[]) =>
     (cordisLogger[method] as (...values: unknown[]) => void)(...args)
@@ -461,7 +463,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       nodeId: identity.bundle.keyId,
       hostname: await displayName(),
       platform: process.platform,
-      dshVersion: DSH_VERSION,
+      dshVersion,
       pluginVersion: PLUGIN_VERSION,
       sessions: await sessionSummaries(),
       publicKey: identity.bundle,
@@ -999,7 +1001,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       tunnelStatus: tunnel.status,
       hostName: await displayName(),
       sessions: await panelSessions(),
-      version: { plugin: PLUGIN_VERSION, dsh: DSH_VERSION },
+      version: { plugin: PLUGIN_VERSION, dsh: dshVersion },
     }
   }
 

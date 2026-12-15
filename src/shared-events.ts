@@ -2,33 +2,27 @@
  * 宿主共享会话的 SSE 推送（`/api/dsh-gooftoken-plugin/events`）。
  *
  * 侧栏标记不再轮询控制路由：客户端连上后立即收到当前共享集合，之后
- * 每次共享/取消共享由宿主直接推送。鉴权与 control 路由一致，使用
- * `connection.admit` 的宿主浏览器会话。
+ * 每次共享/取消共享由宿主直接推送。鉴权与 control 路由一致：复用 WebServer
+ * 准入的 owner Peer，旧版 Host 回退 `connection.admit`。
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import type { Context } from '@deepseek-ai/cordis'
 
 import type { Logger } from './config.js'
+import { admitOwnerRoute } from './route-admission.js'
 
 export const SHARED_EVENTS_PATH = '/api/dsh-gooftoken-plugin/events'
 
 interface WebRouteLike {
   kind: 'exact'
   path: string
-  handler(req: IncomingMessage, res: ServerResponse): void | Promise<void>
+  auth?: 'required'
+  handler(req: IncomingMessage, res: ServerResponse, peer?: unknown): void | Promise<void>
 }
 
 interface WebServerLike {
   register?(route: WebRouteLike): () => void
-}
-
-interface AdmissionLike {
-  rejection?: number
-}
-
-interface ConnectionLike {
-  admit?(request: { headers: IncomingMessage['headers'] }): AdmissionLike
 }
 
 interface HostContextLike {
@@ -90,26 +84,20 @@ export function registerSharedEvents(ctx: Context, deps: SharedEventsDeps): Shar
     }
   }
 
-  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+  const handler = (req: IncomingMessage, res: ServerResponse, peer?: unknown): void => {
     if (disposed) {
       res.writeHead(404)
       res.end()
       return
     }
-    if (req.method !== 'GET') {
-      res.writeHead(405, { allow: 'GET' })
+    const admission = admitOwnerRoute(ctx, req.headers, peer)
+    if (!admission.ok) {
+      res.writeHead(admission.status)
       res.end()
       return
     }
-    const connection = serviceOf<ConnectionLike>(ctx, 'connection')
-    let admission: AdmissionLike
-    try {
-      admission = connection?.admit?.({ headers: req.headers }) ?? { rejection: 401 }
-    } catch {
-      admission = { rejection: 401 }
-    }
-    if (admission.rejection !== undefined) {
-      res.writeHead(admission.rejection)
+    if (req.method !== 'GET') {
+      res.writeHead(405, { allow: 'GET' })
       res.end()
       return
     }
@@ -132,7 +120,7 @@ export function registerSharedEvents(ctx: Context, deps: SharedEventsDeps): Shar
 
   let unregister: (() => void) | undefined
   try {
-    unregister = webServer.register({ kind: 'exact', path: SHARED_EVENTS_PATH, handler })
+    unregister = webServer.register({ kind: 'exact', path: SHARED_EVENTS_PATH, auth: 'required', handler })
   } catch (err) {
     deps.log.warn(`shared-events: 注册路由失败: ${messageOf(err)}`)
     return noopHub(deps.log, '路由注册失败')

@@ -1,3 +1,19 @@
+## 1.2.3 (2026-12-15)
+
+### 🚀 Features
+
+- **publishing:** 新增 Harness 插件公开仓发布工作流 ([aeb4d9ae00](https://github.com/sparkjokerben/gooftoken/commit/aeb4d9ae00))
+
+### 🩹 Fixes
+
+- **gooftoken-plugin:** 复用 WebServer 准入的 owner Peer ([b18ecddbe4](https://github.com/sparkjokerben/gooftoken/commit/b18ecddbe4))
+- **dsh:** 从宿主 profileContext 读取 DSH 版本 ([222e5a4826](https://github.com/sparkjokerben/gooftoken/commit/222e5a4826))
+- **dsh:** 避免 Windows 授权页命令注入 ([fa824fac21](https://github.com/sparkjokerben/gooftoken/commit/fa824fac21))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.2.2 (2026-12-14)
 
 ### 🩹 Fixes

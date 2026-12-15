@@ -1,7 +1,7 @@
 /**
  * WebUI 控制路由（契约 §6.1）：在 `ctx.webServer` 注册
- * `POST /api/dsh-gooftoken-plugin/control`（exact）。先用 `ctx.connection.admit`
- * 鉴权，再处理面板所需的 status、session.toggle、e2ee.*、host.name/host.prefs，
+ * `POST /api/dsh-gooftoken-plugin/control`（exact）。由 WebServer 准入 owner
+ * Peer（旧版 Host 回退 `connection.admit`），再处理面板所需的 status、session.toggle、e2ee.*、host.name/host.prefs，
  * 以及 account.*（登录/退出/网关额度/模型预览与应用）；无 webServer 时静默跳过。
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -12,6 +12,7 @@ import type { GoofTokenController, RemoteCommandResult } from './controller.js'
 import type { Logger } from './config.js'
 import type { HostPrefs } from './credentials.js'
 import type { E2eeBridge } from './e2ee-bridge.js'
+import { admitOwnerRoute } from './route-admission.js'
 import type { SessionBridge } from './session-bridge.js'
 
 export const CONTROL_ROUTE_PATH = '/api/dsh-gooftoken-plugin/control'
@@ -58,20 +59,12 @@ const MAX_BODY_BYTES = 64 * 1024
 interface WebRouteLike {
   kind: 'exact'
   path: string
-  handler(req: IncomingMessage, res: ServerResponse): void | Promise<void>
+  auth?: 'required'
+  handler(req: IncomingMessage, res: ServerResponse, peer?: unknown): void | Promise<void>
 }
 
 interface WebServerLike {
   register?(route: WebRouteLike): () => void
-}
-
-interface AdmissionLike {
-  peer?: unknown
-  rejection?: number
-}
-
-interface ConnectionLike {
-  admit?(request: { headers: IncomingMessage['headers'] }): AdmissionLike
 }
 
 interface HostContextLike {
@@ -221,23 +214,14 @@ async function handleRequest(
   deps: ControlRouteDeps,
   req: IncomingMessage,
   res: ServerResponse,
+  peer?: unknown,
 ): Promise<void> {
-  const connection = serviceOf<ConnectionLike>(ctx, 'connection')
-  let admission: AdmissionLike
-  try {
-    admission = connection?.admit?.({ headers: req.headers }) ?? { rejection: 401 }
-  } catch {
-    admission = { rejection: 401 }
-  }
-  if (admission.rejection !== undefined) {
-    const forbidden = admission.rejection === 403
+  const admission = admitOwnerRoute(ctx, req.headers, peer)
+  if (!admission.ok) {
     writeJson(
       res,
-      admission.rejection,
-      errorPayload(
-        forbidden ? 'REMOTE_CONTROL_FORBIDDEN' : 'REMOTE_CONTROL_UNAUTHORIZED',
-        forbidden ? 'request origin or host is not trusted' : 'a valid owner browser session is required',
-      ),
+      admission.status,
+      errorPayload(admission.status === 403 ? 'REMOTE_CONTROL_FORBIDDEN' : 'REMOTE_CONTROL_UNAUTHORIZED', admission.message),
     )
     return
   }
@@ -510,8 +494,8 @@ export function registerControlRoute(ctx: Context, deps: ControlRouteDeps): () =
     deps.log.debug('control-route: webServer 不可用，跳过控制路由')
     return () => undefined
   }
-  const handler = (req: IncomingMessage, res: ServerResponse): void => {
-    void handleRequest(ctx, deps, req, res).catch((err: unknown) => {
+  const handler = (req: IncomingMessage, res: ServerResponse, peer?: unknown): void => {
+    void handleRequest(ctx, deps, req, res, peer).catch((err: unknown) => {
       deps.log.warn(`control-route: 处理请求失败: ${messageOf(err)}`)
       if (!res.headersSent) writeJson(res, 500, errorPayload('REMOTE_CONTROL_INTERNAL', 'internal control error'))
       else {
@@ -524,7 +508,7 @@ export function registerControlRoute(ctx: Context, deps: ControlRouteDeps): () =
     })
   }
   try {
-    const dispose = webServer.register({ kind: 'exact', path: CONTROL_ROUTE_PATH, handler })
+    const dispose = webServer.register({ kind: 'exact', path: CONTROL_ROUTE_PATH, auth: 'required', handler })
     return () => {
       try {
         dispose()

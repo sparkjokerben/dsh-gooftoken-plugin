@@ -34,6 +34,14 @@ jobs:
           npm install -g npm@latest
           npm --version
 
+      - name: Restore shared harness core
+        run: |
+          set -euo pipefail
+          if [ -d .harness-core ]; then
+            rm -rf "$GITHUB_WORKSPACE/../gooftoken-harness-core"
+            cp -R .harness-core "$GITHUB_WORKSPACE/../gooftoken-harness-core"
+          fi
+
       - name: Install dependencies
         run: npm install
 

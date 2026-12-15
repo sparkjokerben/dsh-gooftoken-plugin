@@ -17,6 +17,8 @@ const LOG: Logger = {
   error: () => undefined,
 }
 
+const OWNER_PEER = { principal: { kind: 'owner' } }
+
 const PANEL: PanelHostState = {
   prefs: { remoteEnabled: true, autoShare: true, notifyOnTurnEnd: true, notifyOnApproval: true },
   tunnelStatus: 'online',
@@ -66,12 +68,14 @@ function createRequest(method: string, url: string, body?: unknown): IncomingMes
 interface RouteLike {
   kind: string
   path: string
-  handler(req: IncomingMessage, res: ServerResponse): void | Promise<void>
+  auth?: string
+  handler(req: IncomingMessage, res: ServerResponse, peer?: unknown): void | Promise<void>
 }
 
 function setup(options: { admission?: () => unknown; loggedIn?: () => boolean | Promise<boolean> } = {}) {
   const routes: RouteLike[] = []
   const dispose = vi.fn()
+  const admit = vi.fn(options.admission ?? (() => ({ peer: OWNER_PEER })))
   const services: Record<string, unknown> = {
     webServer: {
       register(route: RouteLike) {
@@ -80,7 +84,7 @@ function setup(options: { admission?: () => unknown; loggedIn?: () => boolean | 
       },
     },
     connection: {
-      admit: vi.fn(options.admission ?? (() => ({ peer: {} }))),
+      admit,
     },
   }
   const ctx = {
@@ -129,10 +133,15 @@ function setup(options: { admission?: () => unknown; loggedIn?: () => boolean | 
     ...(options.loggedIn ? { loggedIn: options.loggedIn } : {}),
   }
   const unregister = registerControlRoute(ctx, deps)
-  return { routes, dispose, unregister, session, e2ee, controller, ctx, deps, onChanged }
+  return { routes, dispose, unregister, session, e2ee, controller, ctx, deps, onChanged, admit }
 }
 
-async function run(route: RouteLike, req: IncomingMessage, res: FakeResponse): Promise<void> {
+async function run(route: RouteLike, req: IncomingMessage, res: FakeResponse, peer: unknown = OWNER_PEER): Promise<void> {
+  await route.handler(req, res as unknown as ServerResponse, peer)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+async function runLegacy(route: RouteLike, req: IncomingMessage, res: FakeResponse): Promise<void> {
   await route.handler(req, res as unknown as ServerResponse)
   await new Promise((resolve) => setTimeout(resolve, 0))
 }
@@ -145,7 +154,7 @@ describe('control route', () => {
   it('registers one exact route and skips silently without a webServer', () => {
     const harness = setup()
     expect(harness.routes).toHaveLength(1)
-    expect(harness.routes[0]).toMatchObject({ kind: 'exact', path: CONTROL_ROUTE_PATH })
+    expect(harness.routes[0]).toMatchObject({ kind: 'exact', path: CONTROL_ROUTE_PATH, auth: 'required' })
     expect(CONTROL_ROUTE_PATH).toBe('/api/dsh-gooftoken-plugin/control')
 
     const skip = registerControlRoute({ get: () => undefined } as unknown as Context, harness.deps)
@@ -153,22 +162,57 @@ describe('control route', () => {
     expect(() => skip()).not.toThrow()
   })
 
-  it('rejects requests without a live owner browser session', async () => {
+  it('reuses the owner peer admitted by WebServer without another admit call', async () => {
     const harness = setup({ admission: () => ({ rejection: 401 }) })
     const res = createResponse()
-    await run(harness.routes[0], createRequest('POST', CONTROL_ROUTE_PATH, { action: 'account.status' }), res)
+    await run(harness.routes[0], createRequest('GET', CONTROL_ROUTE_PATH), res)
+    expect(res.statusCode).toBe(200)
+    expect(harness.admit).not.toHaveBeenCalled()
+  })
+
+  it('rejects authenticated peers that are not the owner', async () => {
+    const harness = setup()
+    const res = createResponse()
+    await run(
+      harness.routes[0],
+      createRequest('POST', CONTROL_ROUTE_PATH, { action: 'account.status' }),
+      res,
+      { principal: { kind: 'remote' } },
+    )
+    expect(res.statusCode).toBe(403)
+    expect(jsonOf(res)).toEqual({
+      ok: false,
+      error: { code: 'REMOTE_CONTROL_FORBIDDEN', message: 'a valid owner browser session is required' },
+    })
+    expect(harness.admit).not.toHaveBeenCalled()
+    expect(harness.controller.account).not.toHaveBeenCalled()
+  })
+
+  it('falls back to connection.admit when WebServer does not supply a peer', async () => {
+    const harness = setup({ admission: () => ({ rejection: 401 }) })
+    const res = createResponse()
+    await runLegacy(harness.routes[0], createRequest('POST', CONTROL_ROUTE_PATH, { action: 'account.status' }), res)
     expect(res.statusCode).toBe(401)
     expect(jsonOf(res)).toEqual({
       ok: false,
       error: { code: 'REMOTE_CONTROL_UNAUTHORIZED', message: 'a valid owner browser session is required' },
     })
+    expect(harness.admit).toHaveBeenCalledTimes(1)
     expect(harness.controller.account).not.toHaveBeenCalled()
   })
 
-  it('reports forbidden for untrusted hosts', async () => {
+  it('accepts an owner peer returned by the legacy connection.admit path', async () => {
+    const harness = setup()
+    const res = createResponse()
+    await runLegacy(harness.routes[0], createRequest('GET', CONTROL_ROUTE_PATH), res)
+    expect(res.statusCode).toBe(200)
+    expect(harness.admit).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports forbidden for untrusted hosts on the legacy admission path', async () => {
     const harness = setup({ admission: () => ({ rejection: 403 }) })
     const res = createResponse()
-    await run(harness.routes[0], createRequest('GET', CONTROL_ROUTE_PATH), res)
+    await runLegacy(harness.routes[0], createRequest('GET', CONTROL_ROUTE_PATH), res)
     expect(res.statusCode).toBe(403)
     expect(jsonOf(res).error.code).toBe('REMOTE_CONTROL_FORBIDDEN')
   })

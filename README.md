@@ -70,8 +70,8 @@ bundle 配置只保留部署与默认值，宿主级开关由面板写入凭据�
 ## 安全
 
 - AI API Key 只由宿主进程接收，写入 `$DSH_HOME/.credentials.yaml` 的 `GOOFTOKEN_API_KEY`，不进入浏览器与日志。
-- 设备授权与模型目录请求经宿主控制路由，用 `connection.admit` 校验宿主浏览器会话；手机远控页不注册面板。
-- 签发接口只接受 `dsh-gooftoken-plugin` OIDC client，只返回当前用户自己的专用 Key，响应 `no-store`。
+- 设备授权与模型目录请求经宿主控制路由，由 WebServer 准入并校验 owner Peer（旧版 Host 回退 `connection.admit`）；手机远控页不注册面板。
+- 签发接口接受官方 Harness 的 OIDC client；DSH 使用 `dsh-gooftoken-plugin`，只返回当前用户自己的同名专用 Key，响应 `no-store`。
 - 远控身份密钥、E2EE 私钥与 TOFU pin 存于宿主凭据记录 `dsh-gooftoken-plugin/state`，私钥不出设备。
 
 ## 维护

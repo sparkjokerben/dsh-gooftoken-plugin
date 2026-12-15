@@ -54,6 +54,9 @@ describe('provisionAccount', () => {
     await expect(provisionAccount(GRANT, { fetch: response({}, 401) })).rejects.toMatchObject({
       code: 'PROVISION_UNAUTHORIZED',
     })
+    await expect(provisionAccount(GRANT, { fetch: response({}, 429) })).rejects.toMatchObject({
+      code: 'PROVISION_RATE_LIMITED',
+    })
     await expect(provisionAccount(GRANT, { fetch: response({ code: 0, data: {} }, 200) })).rejects.toMatchObject({
       code: 'PROVISION_MALFORMED',
     })

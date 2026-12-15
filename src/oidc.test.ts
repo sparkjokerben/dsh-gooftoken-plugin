@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { Logger } from './config'
 import type { CredentialStore, DeviceIdentity, Grant, PersistedState } from './credentials'
-import { createOidcClient, requestDeviceAuthorization, type OidcClient } from './oidc'
+import { createOidcClient, type OidcClient } from './oidc'
 import { TEST_CONFIG } from './test-config.js'
 
 const CONFIG = TEST_CONFIG
@@ -183,9 +183,9 @@ describe('device authorization request', () => {
         throw new DOMException('body timed out', 'TimeoutError')
       },
     })) as unknown as typeof fetch
-    await expect(
-      requestDeviceAuthorization({ endpoint: DEVICE_URL, form: {}, fetchImpl: fetchMock }),
-    ).rejects.toMatchObject({ code: 'REMOTE_OIDC_TIMEOUT' })
+    const client = makeClient(memoryStore(), fetchMock, { sleep: async () => undefined })
+    await expect(client.start()).rejects.toMatchObject({ code: 'REMOTE_OIDC_TIMEOUT' })
+    expect(callsOf(fetchMock)).toHaveLength(3)
   })
 })
 
@@ -375,6 +375,20 @@ describe('refresh', () => {
     const fetchMock = deviceFetch([{ payload: { error: 'invalid_grant' }, status: 400 }])
     const client = makeClient(memoryStore({ grant: GRANT, pins: {} }), fetchMock)
     await expect(client.refresh(GRANT)).resolves.toBeNull()
+  })
+
+  it('surfaces transient refresh failures without clearing the stored grant', async () => {
+    for (const [fetchImpl, code] of [
+      [deviceFetch([{ payload: { error: 'server_error' }, status: 500 }]), 'REMOTE_OIDC_TOKEN_FAILED'],
+      [vi.fn(async () => {
+        throw new Error('ECONNRESET')
+      }) as unknown as typeof fetch, 'REMOTE_OIDC_NETWORK'],
+    ] as const) {
+      const store = memoryStore({ grant: GRANT, pins: {} })
+      const client = makeClient(store, fetchImpl)
+      await expect(client.refresh(GRANT)).rejects.toMatchObject({ code })
+      expect(store.state.grant).toEqual(GRANT)
+    }
   })
 
   it('returns null without a refresh token or network call', async () => {

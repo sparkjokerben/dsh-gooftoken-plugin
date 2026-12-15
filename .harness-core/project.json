@@ -1,0 +1,20 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "gooftoken-harness-core",
+  "projectType": "library",
+  "tags": [
+    "type:ts",
+    "scope:package"
+  ],
+  "targets": {
+    "typecheck": {
+      "command": "pnpm --filter @gooftoken/harness-core run typecheck"
+    },
+    "test": {
+      "command": "pnpm --filter @gooftoken/harness-core run test"
+    },
+    "lint": {
+      "command": "pnpm --filter @gooftoken/harness-core run lint"
+    }
+  }
+}
