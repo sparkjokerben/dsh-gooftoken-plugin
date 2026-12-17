@@ -18,6 +18,7 @@ const LOG: Logger = {
 }
 
 function memoryStore(initial: PersistedState = { pins: {} }): CredentialStore & { state: PersistedState } {
+  let lock: Promise<unknown> = Promise.resolve()
   const store = {
     state: structuredClone(initial),
     async load() {
@@ -25,6 +26,21 @@ function memoryStore(initial: PersistedState = { pins: {} }): CredentialStore & 
     },
     async saveGrant(grant: Grant) {
       store.state.grant = structuredClone(grant)
+    },
+    async updateGrant(mutate: (current: Grant | undefined) => Promise<Grant | null | undefined>) {
+      const task = lock.then(async () => {
+        const current = store.state.grant === undefined ? undefined : structuredClone(store.state.grant)
+        const next = await mutate(current)
+        if (next === undefined) return current
+        if (next === null) {
+          delete store.state.grant
+          return undefined
+        }
+        store.state.grant = structuredClone(next)
+        return structuredClone(store.state.grant)
+      })
+      lock = task.then(() => undefined, () => undefined)
+      return task
     },
     async saveIdentity(identity: DeviceIdentity) {
       store.state.identity = structuredClone(identity)
@@ -363,6 +379,30 @@ describe('refresh', () => {
     expect(store.state.grant?.accessToken).toBe('at_new')
   })
 
+  it('serializes concurrent refreshes across clients through the store lock', async () => {
+    const store = memoryStore({ grant: GRANT, pins: {} })
+    const fetchMock = deviceFetch([
+      { payload: { access_token: 'at_new', refresh_token: 'ort_new', token_type: 'Bearer', expires_in: 7200 } },
+    ])
+    const firstClient = makeClient(store, fetchMock)
+    const secondClient = makeClient(store, fetchMock)
+    const [first, second] = await Promise.all([firstClient.refresh(GRANT), secondClient.refresh(GRANT)])
+    expect(tokenRequests(fetchMock)).toHaveLength(1)
+    expect(first).toMatchObject({ accessToken: 'at_new', refreshToken: 'ort_new', expiresAt: NOW + 7_200_000 })
+    expect(second).toMatchObject({ accessToken: 'at_new', refreshToken: 'ort_new', expiresAt: NOW + 7_200_000 })
+    expect(store.state.grant?.accessToken).toBe('at_new')
+  })
+
+  it('adopts a grant rotated by another instance without another token request', async () => {
+    const rotated: Grant = { ...GRANT, accessToken: 'at_other', refreshToken: 'ort_other' }
+    const store = memoryStore({ grant: rotated, pins: {} })
+    const fetchMock = deviceFetch([SUCCESS])
+    const client = makeClient(store, fetchMock)
+    await expect(client.refresh(GRANT)).resolves.toEqual(rotated)
+    expect(callsOf(fetchMock)).toHaveLength(0)
+    expect(store.state.grant).toEqual(rotated)
+  })
+
   it('keeps the old refresh token when the response omits a new one', async () => {
     const store = memoryStore({ grant: GRANT, pins: {} })
     const fetchMock = deviceFetch([{ payload: { access_token: 'at_new', token_type: 'Bearer', expires_in: 60 } }])
@@ -371,10 +411,12 @@ describe('refresh', () => {
     expect(refreshed?.refreshToken).toBe('ort_old')
   })
 
-  it('returns null when the refresh token is rejected', async () => {
+  it('returns null and clears the stored grant when the refresh token is rejected', async () => {
+    const store = memoryStore({ grant: GRANT, pins: {} })
     const fetchMock = deviceFetch([{ payload: { error: 'invalid_grant' }, status: 400 }])
-    const client = makeClient(memoryStore({ grant: GRANT, pins: {} }), fetchMock)
+    const client = makeClient(store, fetchMock)
     await expect(client.refresh(GRANT)).resolves.toBeNull()
+    expect(store.state.grant).toBeUndefined()
   })
 
   it('surfaces transient refresh failures without clearing the stored grant', async () => {
@@ -392,9 +434,11 @@ describe('refresh', () => {
   })
 
   it('returns null without a refresh token or network call', async () => {
+    const store = memoryStore({ grant: { ...GRANT, refreshToken: '' }, pins: {} })
     const fetchMock = deviceFetch([SUCCESS])
-    const client = makeClient(memoryStore({ grant: { ...GRANT, refreshToken: '' }, pins: {} }), fetchMock)
+    const client = makeClient(store, fetchMock)
     await expect(client.refresh({ ...GRANT, refreshToken: '' })).resolves.toBeNull()
     expect(callsOf(fetchMock)).toHaveLength(0)
+    expect(store.state.grant).toBeUndefined()
   })
 })

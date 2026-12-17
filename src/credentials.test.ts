@@ -89,7 +89,8 @@ function memoryProvider(initial?: unknown) {
       },
       async modifyRecord(key: string, mutate: (current: unknown) => Promise<unknown>) {
         calls.push(`modify:${key}`)
-        record = await mutate(record)
+        const next = await mutate(record)
+        if (next !== undefined) record = next
         return record
       },
       async deleteRecord(key: string) {
@@ -145,6 +146,66 @@ describe('credential record store', () => {
     expect(state.pins).toEqual({})
     expect(state.nodeName).toBeUndefined()
     expect(state.account).toBeUndefined()
+  })
+
+  it('updateGrant replaces, clears and keeps the grant inside one record mutation', async () => {
+    const memory = memoryProvider()
+    const store = createCredentialStore(fakeContext(memory.provider), LOG)
+    await store.saveGrant(GRANT)
+    await store.saveIdentity(IDENTITY)
+    await store.setPin('peer-1', 'hash-1')
+    await store.saveNodeName('我的 Mac')
+    await store.saveAccount(ACCOUNT)
+    await store.savePrefs({ remoteEnabled: false, autoShare: true, notifyOnTurnEnd: true, notifyOnApproval: true })
+
+    const nextGrant = { ...GRANT, accessToken: 'at_2', refreshToken: 'ort_2' }
+    const seen: Array<Grant | undefined> = []
+    expect(
+      await store.updateGrant(async (current) => {
+        seen.push(current)
+        return nextGrant
+      }),
+    ).toEqual(nextGrant)
+    expect(seen).toEqual([GRANT])
+    expect((await store.load()).grant).toEqual(nextGrant)
+
+    const beforeKeep = memory.record
+    expect(
+      await store.updateGrant(async (current) => {
+        expect(current).toEqual(nextGrant)
+        return undefined
+      }),
+    ).toEqual(nextGrant)
+    expect(memory.record).toBe(beforeKeep)
+
+    expect(await store.updateGrant(async () => null)).toBeUndefined()
+    expect(memory.record).toMatchObject({ kind: 'grant' })
+    const state = await store.load()
+    expect(state.grant).toBeUndefined()
+    expect(state.identity).toEqual(IDENTITY)
+    expect(state.pins).toEqual({ 'peer-1': 'hash-1' })
+    expect(state.nodeName).toBe('我的 Mac')
+    expect(state.account).toEqual(ACCOUNT)
+    expect(state.prefs).toEqual({
+      remoteEnabled: false,
+      autoShare: true,
+      notifyOnTurnEnd: true,
+      notifyOnApproval: true,
+    })
+  })
+
+  it('updateGrant leaves an absent record untouched', async () => {
+    const memory = memoryProvider()
+    const store = createCredentialStore(fakeContext(memory.provider), LOG)
+    let seen: Grant | undefined = GRANT
+    expect(
+      await store.updateGrant(async (current) => {
+        seen = current
+        return undefined
+      }),
+    ).toBeUndefined()
+    expect(seen).toBeUndefined()
+    expect(memory.record).toBeUndefined()
   })
 
   it('clears the whole record on logout', async () => {

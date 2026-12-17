@@ -56,6 +56,14 @@ export function ModelsSection(props: ModelsSectionProps): React.ReactElement {
   const groups = React.useMemo(() => (catalog ? groupModels(catalog) : []), [catalog])
   const available = catalog !== null && catalog.length > 0
 
+  React.useEffect(() => {
+    if (loggedIn) return
+    setError('')
+    setCatalog(null)
+    setExpanded(false)
+    setManualApplied(false)
+  }, [loggedIn])
+
   async function load(apiKey?: string): Promise<void> {
     if (loading) return
     setLoading(true)

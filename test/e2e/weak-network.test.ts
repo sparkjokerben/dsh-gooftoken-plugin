@@ -85,6 +85,7 @@ async function startServer(script: Script): Promise<FakeServer> {
 }
 
 function memoryStore(initial: PersistedState = { pins: {} }): CredentialStore & { state: PersistedState } {
+  let lock: Promise<unknown> = Promise.resolve()
   const store = {
     state: structuredClone(initial),
     async load() {
@@ -92,6 +93,21 @@ function memoryStore(initial: PersistedState = { pins: {} }): CredentialStore & 
     },
     async saveGrant(grant: Grant) {
       store.state.grant = structuredClone(grant)
+    },
+    async updateGrant(mutate: (current: Grant | undefined) => Promise<Grant | null | undefined>) {
+      const task = lock.then(async () => {
+        const current = store.state.grant === undefined ? undefined : structuredClone(store.state.grant)
+        const next = await mutate(current)
+        if (next === undefined) return current
+        if (next === null) {
+          delete store.state.grant
+          return undefined
+        }
+        store.state.grant = structuredClone(next)
+        return structuredClone(store.state.grant)
+      })
+      lock = task.then(() => undefined, () => undefined)
+      return task
     },
     async saveIdentity() {},
     async saveNodeName() {},
@@ -242,6 +258,7 @@ describe('弱网端到端（真实连接）', () => {
     try {
       const state = await loadGrantState({ store, refresh: grant => client.refresh(grant) })
       expect(state.kind).toBe('invalid')
+      expect(store.state.grant).toBeUndefined()
     } finally {
       client.dispose()
       await server.close()

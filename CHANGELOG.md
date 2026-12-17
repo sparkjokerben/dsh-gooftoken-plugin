@@ -1,3 +1,15 @@
+## 1.2.5 (2026-12-17)
+
+### 🩹 Fixes
+
+- **client:** 退出登录后清理模型目录错误状态 ([5d33ad0e2f](https://github.com/sparkjokerben/gooftoken/commit/5d33ad0e2f))
+- **gooftoken-plugin:** 账号状态确认会话可用性 ([2909c876c4](https://github.com/sparkjokerben/gooftoken/commit/2909c876c4))
+- **gooftoken-plugin:** 通过凭据记录锁串行化 OIDC 刷新 ([4c3e6d4514](https://github.com/sparkjokerben/gooftoken/commit/4c3e6d4514))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.2.4 (2026-12-17)
 
 This was a version bump only for dsh-gooftoken-plugin to align it with other projects, there were no code changes.

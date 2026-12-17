@@ -36,6 +36,16 @@ function storeWith(state: PersistedState): CredentialStore {
       return structuredClone(state)
     },
     async saveGrant() {},
+    async updateGrant(mutate) {
+      const next = await mutate(state.grant === undefined ? undefined : structuredClone(state.grant))
+      if (next === undefined) return state.grant === undefined ? undefined : structuredClone(state.grant)
+      if (next === null) {
+        delete state.grant
+        return undefined
+      }
+      state.grant = structuredClone(next)
+      return structuredClone(state.grant)
+    },
     async saveIdentity() {},
     async saveNodeName() {},
     async setPin() {},

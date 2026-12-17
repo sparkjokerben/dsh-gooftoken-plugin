@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { AccountRecord, CredentialStore, PersistedState } from './credentials'
+import type { AccountRecord, CredentialStore, Grant, PersistedState } from './credentials'
 import type { GatewayModel } from './models'
 import {
   applySetup,
@@ -46,6 +46,16 @@ function storeWith(account?: AccountRecord): CredentialStore & { saved?: Account
       return structuredClone(state)
     },
     async saveGrant() {},
+    async updateGrant(mutate: (current: Grant | undefined) => Promise<Grant | null | undefined>) {
+      const next = await mutate(state.grant === undefined ? undefined : structuredClone(state.grant))
+      if (next === undefined) return state.grant === undefined ? undefined : structuredClone(state.grant)
+      if (next === null) {
+        delete state.grant
+        return undefined
+      }
+      state.grant = structuredClone(next)
+      return structuredClone(state.grant)
+    },
     async saveIdentity() {},
     async saveNodeName() {},
     async setPin() {},

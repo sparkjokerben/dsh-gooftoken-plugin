@@ -885,12 +885,21 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return success('已开启会话远控。手机端首次连接会在宿主 WebUI 弹出配对确认，核对安全码后允许即可。')
   }
 
-  /** 面板读取的账号状态；登录挑战随账号一起返回，登录完成前持续可读。 */
+  /** 面板读取的账号状态；顺带确认会话仍可用，刷新被拒时本地 grant 已被清理。 */
   async function accountState(): Promise<Record<string, unknown>> {
+    let lookup: GrantState
+    try {
+      lookup = await validGrant()
+    } catch (err) {
+      log.debug(`刷新登录状态失败：${messageOf(err)}`)
+      lookup = { kind: 'unreachable', error: err }
+    }
     const state = await store.load()
     const account = state.account
+    const loggedIn = lookup.kind === 'ok' || (lookup.kind === 'unreachable' && Boolean(state.grant))
+    const expiresAt = lookup.kind === 'ok' ? lookup.grant.expiresAt : state.grant?.expiresAt ?? 0
     return {
-      loggedIn: Boolean(state.grant),
+      loggedIn,
       loginPending: pendingLogin !== null,
       loginExpiresAt: pendingLogin?.expiresAt ?? 0,
       loginError: loginError?.message ?? '',
@@ -909,7 +918,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       name: account?.name ?? '',
       tierCode: account?.tierCode ?? '',
       tierName: account?.tierName ?? '',
-      expiresAt: state.grant?.expiresAt ?? 0,
+      expiresAt,
       keySource: account?.keySource ?? '',
       keyName: account?.keyName ?? '',
       gatewayBaseUrl: account?.gatewayBaseUrl ?? '',
@@ -1313,7 +1322,14 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       return registerControlRoute(ctx, {
         runtime: { session: sessionBridge!, e2ee: e2eeBridge! },
         controller,
-        loggedIn: async () => Boolean((await store.load()).grant),
+        loggedIn: async () => {
+          try {
+            return (await accountState()).loggedIn === true
+          } catch (err) {
+            log.debug(`确认登录状态失败：${messageOf(err)}`)
+            return false
+          }
+        },
         log,
         onChanged: () => {
           void syncTunnel().catch((err: unknown) => log.warn(`控制路由同步隧道失败: ${messageOf(err)}`))

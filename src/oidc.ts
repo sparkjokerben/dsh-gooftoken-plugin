@@ -297,36 +297,45 @@ export function createOidcClient(deps: OidcDeps): OidcClient {
   }
 
   async function doRefresh(grant: Grant): Promise<Grant | null> {
-    const state = await deps.store.load()
-    const currentGrant = state.grant ?? grant
-    if (!currentGrant.refreshToken) return null
-    let refreshed
-    try {
-      refreshed = await core.refresh(currentGrant)
-    } catch (err) {
-      const mapped = mapCoreError(err, 'token')
-      if (mapped.code === 'REMOTE_OIDC_TOKEN_FAILED') {
-        deps.log.warn(`OIDC refresh token 失败: ${mapped.message}`)
+    // deps.nodeId() 可能写凭据记录，必须在进入记录锁前求值，避免嵌套 modifyRecord 死锁。
+    const fallbackNodeId = grant.nodeId || (await deps.nodeId())
+    let rotated = false
+    const result = await deps.store.updateGrant(async (current) => {
+      if (!current) return undefined
+      if (current.accessToken !== grant.accessToken || current.refreshToken !== grant.refreshToken) {
+        deps.log.debug('OIDC refresh 采用其他实例已更新的 grant')
+        return undefined
       }
-      throw mapped
-    }
-    if (!refreshed) {
-      deps.log.warn('OIDC refresh token 被拒绝')
-      return null
-    }
-    const next: Grant = {
-      issuer: deps.config.issuerUrl,
-      relay: deps.config.relayUrl,
-      clientId: deps.config.clientId,
-      nodeId: currentGrant.nodeId ?? (await deps.nodeId()),
-      accessToken: refreshed.accessToken,
-      refreshToken: refreshed.refreshToken,
-      expiresAt: refreshed.expiresAt,
-      domain: deps.domain,
-    }
-    await deps.store.saveGrant(next)
-    deps.log.debug('OIDC access token 已刷新')
-    return next
+      if (!current.refreshToken) return null
+      let refreshed
+      try {
+        refreshed = await core.refresh(current)
+      } catch (err) {
+        const mapped = mapCoreError(err, 'token')
+        if (mapped.code === 'REMOTE_OIDC_TOKEN_FAILED') {
+          deps.log.warn(`OIDC refresh token 失败: ${mapped.message}`)
+        }
+        throw mapped
+      }
+      if (!refreshed) {
+        deps.log.warn('OIDC refresh token 被拒绝')
+        return null
+      }
+      rotated = true
+      return {
+        issuer: deps.config.issuerUrl,
+        relay: deps.config.relayUrl,
+        clientId: deps.config.clientId,
+        nodeId: current.nodeId || fallbackNodeId,
+        accessToken: refreshed.accessToken,
+        refreshToken: refreshed.refreshToken,
+        expiresAt: refreshed.expiresAt,
+        domain: deps.domain,
+      }
+    })
+    if (!result) return null
+    if (rotated) deps.log.debug('OIDC access token 已刷新')
+    return result
   }
 
   return {

@@ -69,6 +69,11 @@ export interface PersistedState {
 export interface CredentialStore {
   load(): Promise<PersistedState>
   saveGrant(grant: Grant): Promise<void>
+  /**
+   * 在凭据记录锁内读-改-写 grant：返回新 grant 表示替换，null 表示清除 grant（保留其他字段），
+   * undefined 表示不改动记录。返回操作完成后记录中的 grant。
+   */
+  updateGrant(mutate: (current: Grant | undefined) => Promise<Grant | null | undefined>): Promise<Grant | undefined>
   saveIdentity(identity: DeviceIdentity): Promise<void>
   saveNodeName(nodeName: string | undefined): Promise<void>
   setPin(peerId: string, hash: string): Promise<void>
@@ -317,6 +322,20 @@ export function createCredentialStore(ctx: Context, log: Logger): CredentialStor
       await mutate((state) => {
         state.grant = clone(grant)
       })
+    },
+    async updateGrant(change) {
+      const record = await provider!.modifyRecord(CREDENTIAL_KEY, async (currentRecord) => {
+        const state = parseRecord(currentRecord)
+        const next = await change(state.grant === undefined ? undefined : clone(state.grant))
+        if (next === undefined) return undefined
+        if (next === null) {
+          delete state.grant
+        } else {
+          state.grant = clone(next)
+        }
+        return { kind: 'grant', payload: toJsonValue(state) }
+      })
+      return parseRecord(record).grant
     },
     async saveIdentity(identity) {
       await mutate((state) => {

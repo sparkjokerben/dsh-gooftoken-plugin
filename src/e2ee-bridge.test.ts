@@ -54,6 +54,9 @@ function createHarness(options: HarnessOptions = {}): Harness {
       return { identity: nodeIdentity, pins: { ...pins } }
     },
     async saveGrant() {},
+    async updateGrant() {
+      return undefined
+    },
     async saveIdentity() {},
     async saveNodeName() {},
     async setPin(peerId, hash) {
