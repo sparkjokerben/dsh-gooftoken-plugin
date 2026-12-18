@@ -1,3 +1,14 @@
+## 1.2.6 (2026-12-17)
+
+### 🩹 Fixes
+
+- **gooftoken-plugin:** 修复归档与开启共享之间的竞态 ([5959983be](https://github.com/sparkjokerben/gooftoken/commit/5959983be))
+- **gooftoken-plugin:** 自动共享失败重试并清理已归档会话 ([76069df0d](https://github.com/sparkjokerben/gooftoken/commit/76069df0d))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.2.5 (2026-12-17)
 
 ### 🩹 Fixes

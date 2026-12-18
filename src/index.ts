@@ -11,6 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { fetchUserInfo } from './account.js'
 import { GOOFTOKEN_SEARCH_MODEL, GOOFTOKEN_SEARCH_PROVIDER } from './constants.js'
 import { autoShareTarget, type AutoShareSession } from './auto-share.js'
+import { createAutoShareCoordinator, type AutoShareCoordinator } from './auto-share-coordinator.js'
 import type {
   GoofTokenController,
   PanelHostState,
@@ -207,6 +208,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   const startedSessions = new Set<string>()
   const autoShareSince = Date.now()
   let sessionBridge: SessionBridge | null = null
+  let autoShareCoordinator: AutoShareCoordinator | null = null
   let e2eeBridge: E2eeBridge | null = null
   let webuiBridge: WebUiBridge | null = null
   let sharedEvents: SharedEventsHub | null = null
@@ -489,6 +491,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       const announce = (async () => {
         await sendHello()
         await sendStateSyncNow()
+        // 重连或登录恢复后补共享。
+        autoShareCoordinator?.reconcile()
       })()
       announcePromise = announce
       void announce
@@ -551,31 +555,12 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
 
   // ---- 新会话自动共享 ---------------------------------------------------
 
-  /** 新建会话自动加入共享集合；未登录、远控关闭或自动共享关闭时不共享。 */
-  async function autoShareSession(sessionId: string): Promise<void> {
-    if (disposed || loggingOut) return
-    await ensurePrefs()
-    if (!hostPrefs.remoteEnabled || !hostPrefs.autoShare) return
-    if (!sessionBridge || sessionBridge.isShared(sessionId)) return
-    const lookup = await validGrant()
-    if (lookup.kind !== 'ok') return
-    pendingAutoShare.add(sessionId)
-    try {
-      const result = await sessionBridge.toggle(sessionId, true)
-      if (!result.ok) log.warn(`新会话自动共享失败: ${result.error ?? 'unknown error'}`)
-    } catch (err) {
-      log.warn(`新会话自动共享失败: ${messageOf(err)}`)
-    } finally {
-      pendingAutoShare.delete(sessionId)
-    }
-  }
-
   function onSessionCreated(session: unknown): void {
     try {
       const id = autoShareTarget(session as AutoShareSession | undefined, autoShareSince)
       if (!id) return
       blankSessions.add(id)
-      void autoShareSession(id)
+      autoShareCoordinator?.offer(id)
     } catch (err) {
       log.warn(`处理新会话自动共享失败: ${messageOf(err)}`)
     }
@@ -595,6 +580,32 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       if (wasBlank && sessionBridge?.isShared(sessionId)) void sendStateSyncNow()
     } catch (err) {
       log.warn(`处理会话开始使用失败: ${messageOf(err)}`)
+    }
+  }
+
+  function onSessionArchived(request: unknown): void {
+    try {
+      const rawId = (request as { sessionId?: unknown } | undefined)?.sessionId
+      if (typeof rawId !== 'string') return
+      const sessionId = rawId.trim()
+      if (!sessionId) return
+      // 阻断自动补回，并回滚在途自动加入。
+      autoShareCoordinator?.excludeFromAutoShare(sessionId)
+      if (!sessionBridge?.isShared(sessionId)) {
+        log.debug(`会话已归档，无需取消共享：${sessionId}`)
+        return
+      }
+      void sessionBridge.toggle(sessionId, false).then(
+        (result) => {
+          if (result.ok) log.info(`会话已归档，已自动取消共享：${sessionId}`)
+          else log.warn(`会话已归档，但取消共享失败：${result.error ?? 'unknown error'}`)
+        },
+        (err: unknown) => {
+          log.warn(`会话已归档，但取消共享失败：${messageOf(err)}`)
+        },
+      )
+    } catch (err) {
+      log.warn(`处理会话归档失败：${messageOf(err)}`)
     }
   }
 
@@ -774,9 +785,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
         if (result.kind !== 'success') log.warn(`登录后开启会话远控失败: ${result.text}`)
       }
       await syncTunnel()
+      autoShareCoordinator?.reconcile()
       return
     }
     await syncTunnel()
+    autoShareCoordinator?.reconcile()
     if (action === null) log.info('已登录 GoofToken；可在「若智词元」面板配置模型与搜索。')
   }
 
@@ -861,6 +874,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     await ensurePrefs()
     if (!enabled) {
       const result = await sessionBridge.toggle(sessionId, false)
+      if (result.ok) autoShareCoordinator?.noteManualToggle(sessionId, false)
       await syncTunnel()
       return result.ok ? success('已关闭当前会话的远控。') : failure(`关闭会话远控失败：${result.error ?? 'unknown error'}`)
     }
@@ -868,6 +882,10 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       return failure('宿主远控已关闭，请先在「若智词元」面板打开远控总开关。')
     }
     const lookup = await validGrant()
+    if (archivedSessionIds().has(sessionId)) {
+      autoShareCoordinator?.excludeFromAutoShare(sessionId)
+      return failure('会话已归档，无法开启共享。')
+    }
     if (lookup.kind === 'unreachable') {
       return failure('网络异常，暂时无法确认登录状态，请稍后重试。')
     }
@@ -876,10 +894,24 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       return success(loginInstruction(login, hasWebUi))
     }
     const result = await sessionBridge.toggle(sessionId, true)
+    if (archivedSessionIds().has(sessionId)) {
+      autoShareCoordinator?.excludeFromAutoShare(sessionId)
+      const rollback = await sessionBridge
+        .toggle(sessionId, false)
+        .catch((err: unknown) => ({ ok: false, error: messageOf(err) }))
+      if (!rollback.ok) log.warn(`归档回滚共享失败（${sessionId}）：${rollback.error ?? 'unknown error'}`)
+      try {
+        await syncTunnel()
+      } catch (err) {
+        log.warn(`归档回滚后同步远控状态失败：${messageOf(err)}`)
+      }
+      return failure('会话已归档，无法开启共享。')
+    }
     if (!result.ok) {
       if (result.code === 'REMOTE_QUOTA_EXCEEDED' && result.error) return failure(result.error)
       return failure(`开启会话远控失败：${result.error ?? 'unknown error'}`)
     }
+    autoShareCoordinator?.noteManualToggle(sessionId, true)
     await syncTunnel()
     // E2EE 与安全码是宿主级概念：客户端首次连接时才进入待批准队列。
     return success('已开启会话远控。手机端首次连接会在宿主 WebUI 弹出配对确认，核对安全码后允许即可。')
@@ -1023,6 +1055,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       if (typeof value === 'boolean') next[key] = value
     }
     const remoteChanged = next.remoteEnabled !== hostPrefs.remoteEnabled
+    const autoShareChanged = next.autoShare !== hostPrefs.autoShare
     try {
       await store.savePrefs(next)
     } catch (err) {
@@ -1036,6 +1069,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
         tunnel.disconnect()
       }
     }
+    if (!next.remoteEnabled || !next.autoShare) autoShareCoordinator?.pause()
+    else if (remoteChanged || autoShareChanged) autoShareCoordinator?.reconcile()
     if (!remoteChanged) return success('已更新宿主远控设置。')
     return success(next.remoteEnabled ? '已开启宿主远控，隧道正在重连。' : '已关闭宿主远控，隧道已断开。')
   }
@@ -1066,6 +1101,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     loginError = null
     pendingAction = null
     if (state.grant) await oidc.revoke(state.grant)
+    autoShareCoordinator?.pause()
     if (sessionBridge) await sessionBridge.stopAll()
     e2eeBridge?.dropAll()
     webuiBridge?.stopAll()
@@ -1129,6 +1165,23 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }),
     { loadQuota: () => quotaClient.load(), log, isBlankSession },
   )
+  autoShareCoordinator = createAutoShareCoordinator({
+    log,
+    canShare: async () => {
+      await ensurePrefs()
+      return !disposed && !loggingOut && hostPrefs.remoteEnabled && hostPrefs.autoShare
+    },
+    isShared: (sessionId) => sessionBridge?.isShared(sessionId) ?? false,
+    checkGrant: async () => (await validGrant()).kind,
+    toggle: async (sessionId, enabled) => {
+      if (!sessionBridge) return { ok: false, error: 'session bridge is not ready' }
+      return await sessionBridge.toggle(sessionId, enabled)
+    },
+    onPendingChange: (sessionId, pending) => {
+      if (pending) pendingAutoShare.add(sessionId)
+      else pendingAutoShare.delete(sessionId)
+    },
+  })
   e2eeBridge = createE2eeBridge({
     store,
     tunnel,
@@ -1209,6 +1262,23 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   })
 
+  ctx.effect(() => {
+    let off: (() => unknown) | undefined
+    try {
+      const on = (ctx as unknown as HostContextLike).on
+      off = on?.call(ctx, 'workspace/session-archived', onSessionArchived)
+    } catch (err) {
+      log.warn(`订阅 workspace/session-archived 失败: ${messageOf(err)}`)
+    }
+    return () => {
+      try {
+        off?.()
+      } catch {
+        // 监听已随插件作用域移除时忽略。
+      }
+    }
+  })
+
   tunnel.onText((frame) => {
     try {
       if (frame.t === 'ping') {
@@ -1246,6 +1316,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     pendingLogin?.cancel('dsh-gooftoken-plugin 卸载')
     pendingLogin = null
     pendingAction = null
+    try {
+      autoShareCoordinator?.dispose()
+    } catch (err) {
+      log.warn(`停止自动共享调度失败: ${messageOf(err)}`)
+    }
     try {
       oidc.dispose()
     } catch (err) {
