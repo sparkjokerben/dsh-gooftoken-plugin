@@ -38,6 +38,7 @@ import { shouldOpenHostBrowser } from './login-ui.js'
 import { fetchGatewayModels } from './models.js'
 import { provisionAccount, ProvisionError } from './provision.js'
 import { applySetup, currentModelIds, defaultModelSelection, selectionFromIds, SetupError, type ModelSelection, type SetupReport, type SetupTargets } from './setup.js'
+import { registerSessionHeaders } from './session-headers.js'
 import { registerPromptGate } from './prompt-gate.js'
 import { createNotifyBridge, type NotifyBridge } from './notify-bridge.js'
 import { createQuotaClient, createQuotaGatedSessionBridge } from './quota.js'
@@ -1415,6 +1416,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       return () => undefined
     }
   })
+
+  ctx.effect(() => registerSessionHeaders(ctx, log))
 
   log.info(`dsh-gooftoken-plugin 已加载：issuer=${resolved.issuerUrl} relay=${resolved.relayUrl}`)
   // 已有 grant 的宿主在插件加载后立即上线；0 个共享会话也保持隧道在线。

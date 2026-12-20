@@ -260,7 +260,7 @@ const MODEL_FAMILIES: readonly ModelFamily[] = [
   {
     prefixes: ['deepseek'],
     reasoning: ['low', 'high', 'max'],
-    protocol: 'openai-completions',
+    protocol: 'anthropic-messages',
   },
   {
     prefixes: ['gemini-4-hydrogen', 'gemini-4-neon'],

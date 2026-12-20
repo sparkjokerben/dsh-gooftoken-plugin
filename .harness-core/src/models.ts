@@ -6,8 +6,11 @@ export type ModelProtocol =
   | 'openai-responses'
   | 'google-generative-ai'
 
+const MODEL_TYPES = ['text', 'image', 'video', 'decision', 'embedding'] as const
+
 export interface GatewayModel {
   id: string
+  modelType?: 'text' | 'image' | 'video' | 'decision' | 'embedding'
   baseModel: string
   grade: number
   gradeSuffix: string
@@ -79,8 +82,10 @@ export async function fetchGatewayModels(
     seen.add(id)
     const capabilities = isDict(row.capabilities) ? row.capabilities : undefined
     const modalities = isDict(row.modalities) ? row.modalities : undefined
+    const rawModelType = readString(row.model_type)
     out.push({
       id,
+      modelType: MODEL_TYPES.find((modelType) => modelType === rawModelType),
       baseModel: readString(row.base_model) ?? readString(row.baseModel) ?? id,
       grade: readNumber(row.grade) ?? 0,
       gradeSuffix: readString(row.grade_suffix) ?? readString(row.gradeSuffix) ?? '',

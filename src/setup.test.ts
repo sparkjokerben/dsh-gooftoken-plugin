@@ -151,7 +151,7 @@ describe('model capabilities', () => {
     expect(modelProtocol({ baseModel: 'gemini-4-neon' })).toBe('openai-responses')
     expect(modelProtocol({ baseModel: 'gpt-5-codex' })).toBe('openai-responses')
     expect(modelProtocol({ baseModel: 'muse-1' })).toBe('openai-responses')
-    expect(modelProtocol({ baseModel: 'deepseek-v4-pro' })).toBe('openai-completions')
+    expect(modelProtocol({ baseModel: 'deepseek-v4-pro' })).toBe('anthropic-messages')
     expect(modelProtocol({ baseModel: 'kimi-k2-thinking' })).toBe('openai-completions')
     expect(modelProtocol({ baseModel: 'codex-mini' })).toBe('openai-completions')
     expect(modelProtocol({ baseModel: 'unknown-model' })).toBe('openai-completions')
@@ -232,8 +232,8 @@ describe('applySetup', () => {
     expect(report.modelCount).toBe(2)
     expect(report.searchConfigured).toBe(true)
     expect(report.defaultModel).toBe('deepseek-v4-pro-standard')
-    expect(report.providerIds).toEqual(['gooftoken-anthropic', 'gooftoken-chat'])
-    expect(report.defaultProviderId).toBe('gooftoken-chat')
+    expect(report.providerIds).toEqual(['gooftoken-anthropic'])
+    expect(report.defaultProviderId).toBe('gooftoken-anthropic')
     expect(harnessed.credentials.set).toHaveBeenCalledWith('GOOFTOKEN_API_KEY', 'sk-test')
     const ops = harnessed.mutations.find(entry => entry.ns === 'llm-pi-ai')?.ops as any[]
     expect(ops).toHaveLength(5)
@@ -245,24 +245,15 @@ describe('applySetup', () => {
       baseURL: 'https://code.gooftoken.cloud',
       apiKeyEnv: 'GOOFTOKEN_API_KEY',
     })
-    expect(anthropic.models.map((model: any) => model.id)).toEqual(['claude-sonnet-standard'])
-    expect(anthropic.models[0]).toMatchObject({ input: ['text', 'image'] })
-    expect(anthropic.models[0].reasoningEfforts).toEqual({
+    expect(anthropic.models.map((model: any) => model.id)).toEqual(['deepseek-v4-pro-standard', 'claude-sonnet-standard'])
+    expect(anthropic.models[0]).toMatchObject({ input: ['text'] })
+    expect(anthropic.models[0].reasoningEfforts).toEqual({ off: null, low: 'low', high: 'high', max: 'max' })
+    expect(anthropic.models[1]).toMatchObject({ input: ['text', 'image'] })
+    expect(anthropic.models[1].reasoningEfforts).toEqual({
       off: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
     })
 
-    const chat = ops.find(op => op.op === 'set' && op.path[1] === 'gooftoken-chat')?.value
-    expect(chat).toMatchObject({
-      displayName: 'GoofToken Chat',
-      api: 'openai-completions',
-      baseURL: 'https://code.gooftoken.cloud/v1',
-      apiKeyEnv: 'GOOFTOKEN_API_KEY',
-    })
-    expect(chat.models.map((model: any) => model.id)).toEqual(['deepseek-v4-pro-standard'])
-    expect(chat.models[0]).toMatchObject({ input: ['text'] })
-    expect(chat.models[0].reasoningEfforts).toEqual({ off: null, low: 'low', high: 'high', max: 'max' })
-
-    for (const providerId of ['gooftoken-response', 'gooftoken-gemini', 'gooftoken']) {
+    for (const providerId of ['gooftoken-chat', 'gooftoken-response', 'gooftoken-gemini', 'gooftoken']) {
       expect(ops.find(op => op.path[1] === providerId)).toMatchObject({ op: 'unset', path: ['providers', providerId] })
     }
     expect(harnessed.mutations.find(entry => entry.ns === 'web')?.ops[0]).toMatchObject({
@@ -270,9 +261,9 @@ describe('applySetup', () => {
     })
     expect(harnessed.mutations.find(entry => entry.ns === 'web-search-deepseek')?.ops).toEqual(searchOps)
     expect(harnessed.defaultModel.saveSelection).toHaveBeenCalledWith({
-      provider: 'gooftoken-chat', model: 'deepseek-v4-pro-standard',
+      provider: 'gooftoken-anthropic', model: 'deepseek-v4-pro-standard',
     })
-    expect(harnessed.store.saved?.providerId).toBe('gooftoken-chat')
+    expect(harnessed.store.saved?.providerId).toBe('gooftoken-anthropic')
     expect(harnessed.store.saved?.model).toBe('deepseek-v4-pro-standard')
     expect(harnessed.store.saved?.searchConfigured).toBe(true)
   })
@@ -295,11 +286,12 @@ describe('applySetup', () => {
       selection,
       store: harnessed.store,
     }, LOG)
-    expect(report.providerIds).toEqual(['gooftoken-anthropic', 'gooftoken-chat', 'gooftoken-response'])
+    expect(report.providerIds).toEqual(['gooftoken-anthropic', 'gooftoken-response'])
     expect(report.defaultProviderId).toBe('gooftoken-anthropic')
     const ops = harnessed.mutations.find(entry => entry.ns === 'llm-pi-ai')?.ops as any[]
     const response = ops.find(op => op.op === 'set' && op.path[1] === 'gooftoken-response')?.value
     expect(response.models.map((model: any) => model.id)).toEqual(['gpt-5-codex-standard', 'gemini-3-pro-standard'])
+    expect(ops.find(op => op.path[1] === 'gooftoken-chat')).toMatchObject({ op: 'unset' })
     expect(ops.find(op => op.path[1] === 'gooftoken-gemini')).toMatchObject({ op: 'unset' })
     expect(harnessed.defaultModel.saveSelection).toHaveBeenCalledWith({
       provider: 'gooftoken-anthropic', model: 'claude-sonnet-standard',

@@ -1,3 +1,14 @@
+## 1.2.8 (2026-12-20)
+
+### 🚀 Features
+
+- **plugin:** 各协议推理请求携带稳定会话标识 ([d8e79ad246](https://github.com/sparkjokerben/gooftoken/commit/d8e79ad246))
+- **plugin:** DeepSeek 模型改用 Anthropic Messages 协议 ([02879c6a21](https://github.com/sparkjokerben/gooftoken/commit/02879c6a21))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.2.7 (2026-12-18)
 
 This was a version bump only for dsh-gooftoken-plugin to align it with other projects, there were no code changes.

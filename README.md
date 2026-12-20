@@ -38,7 +38,8 @@ dsh plugin --profile web add @gooftoken/dsh-gooftoken-plugin
 | base model 前缀 | provider | 内置档位（均含 `off`） |
 | --- | --- | --- |
 | `claude` | `gooftoken-anthropic` | low / medium / high / xhigh / max |
-| `deepseek`、`kimi`、`glm` | `gooftoken-chat` | low / high / max |
+| `deepseek` | `gooftoken-anthropic` | low / high / max |
+| `kimi`、`glm` | `gooftoken-chat` | low / high / max |
 | `gemini-4-hydrogen`、`gemini-4-neon` | `gooftoken-response` | low / medium / high / xhigh |
 | `gemini` | `gooftoken-response` | low / medium / high |
 | `gpt` | `gooftoken-response` | minimal / low / medium / high / xhigh / max |
@@ -48,6 +49,8 @@ dsh plugin --profile web add @gooftoken/dsh-gooftoken-plugin
 | 其他 | `gooftoken-chat` | low / medium / high / xhigh / max |
 
 四个 provider 指向同一网关，仅 `api` 与 `baseURL` 不同：Anthropic 用根路径，Chat 与 Responses 用 `/v1`，Gemini 用 `/v1beta`。图片输入按目录能力推导；保存时清理旧版的单 provider `gooftoken`。
+
+四个 provider 的推理请求都会携带当前 DSH 会话 id 的协议会话头（Anthropic `X-Claude-Code-Session-Id`、Chat `session_id`、Responses `session-id`、Gemini `X-Session-Id`），同一会话内保持稳定。
 
 网页搜索固定使用 `gt-search`，与所选模型无关，不消耗所选模型额度；只启用搜索时不改动模型 provider。
 
