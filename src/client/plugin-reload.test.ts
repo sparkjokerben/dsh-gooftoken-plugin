@@ -254,6 +254,7 @@ describe('pluginReloadTransport', () => {
     expect(pluginReloadTransport('0.3.0-rc.4')).toBe('remote')
     expect(pluginReloadTransport('0.3.0-rc.5')).toBe('remote')
     expect(pluginReloadTransport('0.3.0')).toBe('remote')
+    expect(pluginReloadTransport('0.4.0-alpha.1')).toBe('remote')
     expect(pluginReloadTransport('0.4.1')).toBe('remote')
     expect(pluginReloadTransport('1.0.0')).toBe('remote')
   })
