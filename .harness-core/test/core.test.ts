@@ -29,6 +29,36 @@ describe('gateway parsers', () => {
     expect(usage.todayCostCny).toBe(1.5)
   })
 
+  it('keeps the tier snapshot when billing falls back to the wallet', async () => {
+    const fake = createFakeFetch({
+      usage: {
+        mode: 'unrestricted',
+        isValid: true,
+        unit: 'CNY',
+        planName: '钱包余额',
+        remaining: 12,
+        balance: 12,
+        reward_balance: 0,
+        available_balance: 12,
+        tier: {
+          tier_code: 'pro',
+          tier_name: 'Pro',
+          monthly_enabled: true,
+          quota_monthly_cny: 100,
+          monthly_used_cny: 100,
+          quota_total_cny: 100,
+          quota_used_cny: 100,
+          quota_remaining_cny: 0,
+        },
+      },
+    })
+    const usage = await fetchGatewayUsage('https://gateway.test', 'sk-test', { fetch: fake.fetch })
+    expect(usage.mode).toBe('unrestricted')
+    expect(usage.tier?.monthlyUsedCny).toBe(100)
+    expect(usage.tier?.quotaMonthlyCny).toBe(100)
+    expect(usage.availableBalance).toBe(12)
+  })
+
   it('parses models, groups grades and derives protocol', async () => {
     const fake = createFakeFetch({})
     const models = await fetchGatewayModels('https://gateway.test', 'sk-test', { fetch: fake.fetch })

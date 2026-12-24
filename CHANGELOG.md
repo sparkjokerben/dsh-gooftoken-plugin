@@ -1,3 +1,13 @@
+## 1.2.9 (2026-12-24)
+
+### 🩹 Fixes
+
+- **dsh:** 允许模型请求按网关提示等待 60 秒后重试并保留自定义策略 ([27e810acba](https://github.com/sparkjokerben/gooftoken/commit/27e810acba))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.2.8 (2026-12-20)
 
 ### 🚀 Features
