@@ -24,7 +24,7 @@ export interface GoofTokenPanelProps {
   [key: string]: unknown
 }
 
-const POLL_INTERVAL_MS = 6_000
+const POLL_INTERVAL_MS = 2_000
 
 function documentHidden(): boolean {
   const doc = (globalThis as { document?: { visibilityState?: string } }).document

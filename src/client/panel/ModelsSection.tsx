@@ -73,7 +73,9 @@ export function ModelsSection(props: ModelsSectionProps): React.ReactElement {
         action: 'account.setup.preview',
         ...(apiKey ? { apiKey } : {}),
       })
-      const models = response.data?.models ?? []
+      const models = (response.data?.models ?? []).filter(
+        (m) => m.modelType === undefined || m.modelType === 'text',
+      )
       const defaults = response.data?.defaultIds ?? []
       setCatalog(models)
       setSelected(new Set(defaults.filter((id) => models.some((model) => model.id === id))))

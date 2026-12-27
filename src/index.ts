@@ -1003,7 +1003,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 面板远控区块的会话列表：标题、共享状态与运行状态。 */
+  /** 面板远控区块的会话列表：标题、共享状态与运行状态。包含未载入的持久会话。 */
   async function panelSessions(): Promise<PanelSession[]> {
     let agents: { turnBoundaryOf?: (session: unknown) => { openTurnStartSeq?: unknown } | undefined } | undefined
     try {
@@ -1012,26 +1012,71 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       agents = undefined
     }
     const archived = archivedSessionIds()
+
+    // 从 sessionController 获取全量会话（含未载入的持久会话）。
+    type ControllerItem = {
+      sessionId: string
+      origin?: string
+      running?: boolean
+      blank?: boolean
+    }
+    let controllerItems: ControllerItem[] = []
+    try {
+      const controller = ctx.get('sessionController') as
+        | { list?: (request: unknown, signal?: AbortSignal) => Promise<{ items?: unknown[] }> }
+        | undefined
+      const result = await controller?.list?.({})
+      for (const item of Array.isArray(result?.items) ? result.items : []) {
+        const record = item as { sessionId?: unknown; origin?: unknown; running?: unknown } | undefined
+        if (typeof record?.sessionId !== 'string') continue
+        controllerItems.push({
+          sessionId: record.sessionId,
+          origin: typeof record.origin === 'string' ? record.origin : undefined,
+          running: record.running === true,
+        })
+      }
+    } catch (err) {
+      log.debug(`panelSessions: sessionController.list 失败: ${messageOf(err)}`)
+      // 回退到仅使用已载入的会话。
+      controllerItems = listSessions().slice(0, 100).map((session) => {
+        const record = session as { id?: unknown; header?: { origin?: unknown } } | undefined
+        const id = typeof record?.id === 'string' ? record.id.trim() : ''
+        return { sessionId: id, origin: typeof record?.header?.origin === 'string' ? record.header.origin : undefined }
+      }).filter(item => item.sessionId)
+    }
+
+    // 预建已载入会话索引，用于获取 running 状态与 delegationDepth。
+    const loadedSessions = new Map<string, unknown>()
+    for (const session of listSessions()) {
+      const record = session as { id?: unknown } | undefined
+      const id = typeof record?.id === 'string' ? record.id.trim() : ''
+      if (id) loadedSessions.set(id, session)
+    }
+
     const out: PanelSession[] = []
-    for (const session of listSessions().slice(0, 100)) {
-      const record = session as {
-        id?: unknown
+    for (const item of controllerItems.slice(0, 100)) {
+      const id = item.sessionId.trim()
+      if (!id) continue
+      // 子代理会话不进入共享列表。
+      if (item.origin === 'subagent') continue
+      if (archived.has(id)) continue
+
+      const loaded = loadedSessions.get(id)
+      const loadedRecord = loaded as {
         header?: { origin?: unknown; delegationDepth?: unknown }
       } | undefined
-      const id = typeof record?.id === 'string' ? record.id.trim() : ''
-      if (!id) continue
-      // 子代理会话不进入共享列表；面板只管理用户可见的顶层会话。
-      if (record?.header?.origin === 'subagent') continue
-      if (typeof record?.header?.delegationDepth === 'number' && record.header.delegationDepth > 0) continue
-      if (archived.has(id)) continue
-      let running = false
-      try {
-        const boundary = agents?.turnBoundaryOf?.(session)
-        running = boundary?.openTurnStartSeq !== null && boundary?.openTurnStartSeq !== undefined
-      } catch {
-        // 会话不在 agent 注册表中时按 idle 处理。
+      if (typeof loadedRecord?.header?.delegationDepth === 'number' && loadedRecord.header.delegationDepth > 0) continue
+
+      let running = item.running ?? false
+      if (loaded) {
+        try {
+          const boundary = agents?.turnBoundaryOf?.(loaded)
+          running = boundary?.openTurnStartSeq !== null && boundary?.openTurnStartSeq !== undefined
+        } catch {
+          // 会话不在 agent 注册表中时按 item.running 处理。
+        }
       }
-      out.push({ id, title: titleOfSession(session) || id, shared: sessionBridge?.isShared(id) ?? false, running })
+      out.push({ id, title: titleOfSession(loaded) || id, shared: sessionBridge?.isShared(id) ?? false, running })
     }
     return out
   }
@@ -1079,7 +1124,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   async function loginCommand(): Promise<RemoteCommandResult> {
     if (pendingLogin) return success(loginInstruction(pendingLogin, hasWebUi))
     const login = await startLogin(null)
-    return success(loginInstruction(login, hasWebUi))
+    // WebUI 面板有独立的设备授权 UI，不需要再把指令文本作为 toast 展示。
+    return success(hasWebUi ? '' : loginInstruction(login, hasWebUi))
   }
 
   async function cancelLoginCommand(): Promise<RemoteCommandResult> {

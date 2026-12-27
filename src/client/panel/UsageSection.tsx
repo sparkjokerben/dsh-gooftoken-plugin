@@ -214,7 +214,6 @@ export function UsageSection(props: {
           {t('todaySpend')}：{cny(usage.todayCostCny)} · {t('totalSpend')}：{cny(usage.totalCostCny)}
         </Hint>
       ) : null}
-      {usage ? <Hint>{t('usageObservedAt')}</Hint> : null}
     </Card>
   )
 }
