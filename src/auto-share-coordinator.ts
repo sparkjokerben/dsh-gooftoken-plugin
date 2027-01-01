@@ -1,4 +1,3 @@
-/** 新会话自动共享：失败退避重试，恢复时补共享。 */
 import type { Logger } from './config.js'
 import type { SessionToggleResult } from './session-bridge.js'
 
@@ -8,25 +7,19 @@ export type AutoShareGrantStatus = 'ok' | 'invalid' | 'unreachable'
 
 export interface AutoShareCoordinatorDeps {
   log: Logger
-  /** 远控与自动共享均开启且未在退出登录。 */
   canShare(): boolean | Promise<boolean>
   isShared(sessionId: string): boolean
-  /** 只确认登录状态，不查配额。 */
   checkGrant(): Promise<AutoShareGrantStatus>
   toggle(sessionId: string, enabled: boolean): Promise<SessionToggleResult>
-  /** 共享往返期间暂按已共享放行远端 WebUI。 */
   onPendingChange?(sessionId: string, pending: boolean): void
-  /** 各次失败后的重试间隔；长度即重试上限。 */
   retryDelaysMs?: readonly number[]
 }
 
 export interface AutoShareCoordinator {
   offer(sessionId: string): void
-  /** 取消候选并阻止自动补回；在途加入由 attempt 回滚。 */
   excludeFromAutoShare(sessionId: string): void
   noteManualToggle(sessionId: string, enabled: boolean): void
   reconcile(): void
-  /** 丢弃候选并停止重试；重新开启不追溯此前会话。 */
   pause(): void
   dispose(): void
   isPending(sessionId: string): boolean
@@ -39,7 +32,6 @@ function messageOf(value: unknown): string {
 export function createAutoShareCoordinator(deps: AutoShareCoordinatorDeps): AutoShareCoordinator {
   const delays = deps.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
   const candidates = new Set<string>()
-  /** 手动关闭或归档的会话；在途加入也要回滚。 */
   const excluded = new Set<string>()
   const inFlight = new Set<string>()
   const pending = new Set<string>()
@@ -154,7 +146,6 @@ export function createAutoShareCoordinator(deps: AutoShareCoordinatorDeps): Auto
         scheduleRetry(sessionId, `开启共享失败：${result.error ?? 'unknown error'}`)
         return
       }
-      // 往返期间被手动关闭、归档或暂停：回滚刚加入的共享。
       if (excluded.has(sessionId) || !candidates.has(sessionId)) {
         if (!disposed) {
           try {

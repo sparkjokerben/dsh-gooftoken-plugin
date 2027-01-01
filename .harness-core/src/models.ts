@@ -1,4 +1,3 @@
-/** GoofToken gateway model catalog (model id × quality grade). */
 
 export type ModelProtocol =
   | 'anthropic-messages'
@@ -104,7 +103,6 @@ export async function fetchGatewayModels(
   return out
 }
 
-/** Group callable ids by base model and quality grade, preserving server order. */
 export function groupModels(models: readonly GatewayModel[]): ModelGroup[] {
   const groups = new Map<string, ModelGroup>()
   for (const model of models) {
@@ -162,7 +160,6 @@ export function preferredGrade(group: ModelGroup): number {
   return group.grades.includes(2) ? 2 : group.grades.find(grade => grade > 0) ?? 0
 }
 
-/** Recommended selection used when the user does not choose explicitly. */
 export function defaultModelSelection(models: readonly GatewayModel[], preferred = ''): { ids: string[]; defaultModel: string } {
   const groups = groupModels(models)
   const ids = groups.flatMap(group => {
@@ -201,7 +198,6 @@ function stringList(value: unknown): string[] {
     .filter(Boolean)
 }
 
-/** Catalog capability metadata → input modalities. */
 export function modelInput(model: Pick<GatewayModel, 'capabilities' | 'modalities'>): Array<'text' | 'image'> | undefined {
   if (isDict(model.modalities)) {
     const declared = stringList(model.modalities.input)
@@ -259,7 +255,6 @@ export function modelProtocol(model: Pick<GatewayModel, 'baseModel'>): ModelProt
   return modelFamily(model.baseModel)?.protocol ?? 'openai-completions'
 }
 
-/** Default context window when the catalog carries no metadata. */
 export const DEFAULT_CONTEXT_WINDOW = 200_000
 export const DEFAULT_MAX_OUTPUT_TOKENS = 64_000
 

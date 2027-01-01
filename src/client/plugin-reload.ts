@@ -1,11 +1,3 @@
-/**
- * 宿主 WebUI 插件图变化后整页重载。
- *
- * 同时兼容两代宿主传输：
- * - DSH 0.2.2 及更早：`GET /plugins/events` SSE，首帧图跳过，后续 rev 变化整页刷新；
- * - DSH 0.2.3+：`pluginEvents/follow` Remote 流（baseline/graph），断流按退避重连。
- * 重载后新页面的首帧同样跳过，不会循环刷新。
- */
 
 export interface PluginGraphFrame {
   type?: unknown
@@ -29,7 +21,6 @@ export type PluginReloadTransport = 'remote' | 'sse'
 
 const RELEASE_VERSION = /^v?(\d+)\.(\d+)(?:\.(\d+))?(?:[-+][0-9A-Za-z.-]+)?$/
 
-/** 0.2.2 及更早版本走 SSE；0.2.3+（含预发布）走 Remote 流；无法识别的版本返回 undefined。 */
 export function pluginReloadTransport(version: unknown): PluginReloadTransport | undefined {
   if (typeof version !== 'string') return undefined
   const match = RELEASE_VERSION.exec(version.trim())
@@ -42,9 +33,6 @@ export function pluginReloadTransport(version: unknown): PluginReloadTransport |
   return 'sse'
 }
 
-/**
- * 订阅插件图变化；返回取消订阅函数。同时传入时优先 follow，均未传时为空操作。
- */
 export function watchPluginGraphReload(options: PluginReloadOptions): () => void {
   if (typeof options.follow === 'function') {
     return watchRemoteGraph(options.follow, options.reload, options.retryDelayMs)

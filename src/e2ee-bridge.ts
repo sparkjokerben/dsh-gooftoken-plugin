@@ -1,12 +1,3 @@
-/**
- * 宿主级 E2EE 桥（契约 §2）：一次 X3DH 握手、一条对称棘轮、一个 20 位安全码，
- * 对应一对「节点身份 × 客户端身份」，与会话无关。宿主登录后隧道即在线；
- * 共享集合只决定 WebUI 里哪些内容可见（见 session-bridge / webui-bridge）。
- *
- * 首次连接的客户端不自动 TOFU：先校验 clientId 与设备密钥的绑定，把已验签的
- * 握手放入待批准队列；主机核对安全码并显式批准后才发送 ack、写入公钥钉死
- * 并下发 WebUI 数据面密钥。棘轮只承载 webui.prepare / webui.release / ping。
- */
 import type { Logger } from './config.js'
 import type { CredentialStore, DeviceIdentity, PersistedState } from './credentials.js'
 import {
@@ -31,24 +22,18 @@ export interface E2eeBridgeDeps {
   tunnel: Tunnel
   rng: Rng
   log: Logger
-  /** 宿主身份；nodeId 恒等于该身份 bundle 的 keyId。 */
   identity(): Promise<DeviceIdentity>
-  /** WebUI 数据面 E2EE 开关；关闭时 `webui.prepare` 回复 E2EE_DISABLED。 */
   webuiE2ee: boolean
-  /** 当前共享会话；可为空：登录后的宿主即使 0 共享也允许握手并打开 WebUI。 */
   sharedSessions(): string[]
-  /** 与 WebUI 桥共享的宿主级临时密钥登记表。 */
   keys: WebUiKeyRegistry
 }
 
-/** 等待主机显式批准的客户端（契约 §2.5）。 */
 export interface PendingApproval {
   clientId: string
   safetyNumber: string
   receivedAt: number
 }
 
-/** 已连接或待批准的小程序客户端；E2EE 以宿主为单位，不区分会话。 */
 export interface ClientInfo {
   clientId: string
   safetyNumber: string
@@ -79,17 +64,12 @@ export interface SafetyNumberEntry {
 }
 
 export interface E2eeBridge {
-  /** 已建立棘轮的客户端及其安全码；宿主级安全码按客户端列出。 */
   safetyNumbers(): SafetyNumberEntry[]
-  /** 未批准的客户端握手；主机对比安全码后用 approve() 放行。 */
   pendingApprovals(): PendingApproval[]
   approve(safetyNumber: string): Promise<ApproveResult>
-  /** 拒绝待批准客户端：丢弃握手并向客户端回传 REJECTED 错误。 */
   reject(safetyNumber: string): Promise<RejectResult>
   clients(): ClientInfo[]
-  /** 按 clientId 或安全码清理客户端密钥钉死、棘轮与待批准握手，用于重新配对。 */
   reset(raw: string): Promise<ResetResult>
-  /** 退出登录/插件卸载清理：丢弃内存中的棘轮、待批准与数据面密钥。 */
   dropAll(): void
   handleText(frame: TunnelFrame): void
   dispose(): void
@@ -104,7 +84,6 @@ interface RatchetEntry {
   safetyNumber: string
 }
 
-/** 未批准客户端：握手已验签但链密钥只留在内存，批准后才发送 ack。 */
 interface PendingHandshake {
   clientId: string
   peerBundleHash: string
@@ -113,7 +92,6 @@ interface PendingHandshake {
   result: AcceptHandshakeSuccess
 }
 
-// E2EE 授权上限：阻止中继用大量伪造客户端耗尽内存或放大推送。
 const MAX_CLIENTS = 8
 const MAX_PENDING = 8
 const PENDING_APPROVAL_TTL_MS = 5 * 60_000
@@ -122,7 +100,6 @@ function messageOf(value: unknown): string {
   return value instanceof Error ? value.message : String(value)
 }
 
-/** 主机输入的安全码可能丢空格或多空格；统一成 4×5 位分组。 */
 function normalizeSafetyNumber(value: string): string {
   const digits = value.replace(/\D/g, '')
   if (digits.length === 20) {
@@ -131,20 +108,14 @@ function normalizeSafetyNumber(value: string): string {
   return value.trim().replace(/\s+/g, ' ')
 }
 
-/** 客户端 id 必须是设备密钥 id 的确定性绑定（小程序为 mp-<keyId>）。 */
 function clientIdBindsBundle(clientId: string, bundle: DeviceKeyBundle): boolean {
   return clientId === bundle.keyId || clientId === `mp-${bundle.keyId}`
 }
 
-/** 只读取自有属性，避免 clientId=constructor/__proto__ 命中原型链。 */
 function pinOf(state: PersistedState, clientId: string): string | undefined {
   return Object.prototype.hasOwnProperty.call(state.pins, clientId) ? state.pins[clientId] : undefined
 }
 
-/**
- * 创建宿主级 E2EE 桥。棘轮、待批准握手与安全码只保存在内存；
- * 设备身份与 TOFU 钉死走凭据存储。dispose() 负责全部清理。
- */
 export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
   const ratchets = new Map<string, RatchetEntry>()
   const pendingHandshakes = new Map<string, PendingHandshake>()
@@ -201,7 +172,6 @@ export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
     return entry
   }
 
-  /** 批准只发生在主机显式比对安全码之后；批准前不发送 ack。 */
   async function activatePendingHandshake(pending: PendingHandshake, identity: DeviceIdentity): Promise<boolean> {
     const nodeId = identity.bundle.keyId
     if (!hasRatchetCapacity(pending.clientId)) {
@@ -216,7 +186,6 @@ export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
       return false
     }
     const pinned = pinOf(state, pending.clientId)
-    // 待批准期间若该 clientId 已被钉到另一份密钥，视为身份变更并拒绝。
     if (pinned !== undefined && pinned !== pending.peerBundleHash) {
       deps.log.warn(`e2ee-bridge: 客户端 ${pending.clientId} 的密钥在批准前发生变化，拒绝握手`)
       return false
@@ -288,8 +257,6 @@ export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
     }
     const pinnedClientHash = pinOf(state, clientId)
     if (pinnedClientHash === undefined) {
-      // 首次使用的客户端不得自动 TOFU：先校验 clientId 与设备密钥的绑定，
-      // 再由主机对比安全码显式批准；批准前不发送 ack。
       if (!verifyDeviceBundle(init.clientKey) || !clientIdBindsBundle(clientId, init.clientKey)) {
         deps.log.warn(`e2ee-bridge: 客户端 ${clientId} 的设备密钥未绑定到 clientId，拒绝握手`)
         sendHandshakeError(nodeId, clientId, 'client identity is not authorized')
@@ -338,7 +305,6 @@ export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
       return
     }
     const boundClientId = result.session.clientId
-    // 旧版本可能钉过任意的 clientId；升级后仍要求 clientId 与设备密钥绑定。
     if (!clientIdBindsBundle(boundClientId, init.clientKey)) {
       deps.log.warn(`e2ee-bridge: 已钉死客户端 ${boundClientId} 的 clientId 未绑定设备密钥，拒绝握手`)
       sendHandshakeError(nodeId, boundClientId, 'client identity is not authorized')
@@ -381,7 +347,6 @@ export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
     return out
   }
 
-  /** 显式重置：清理待批准握手、棘轮或已钉死的客户端公钥，不触碰其它客户端。 */
   async function resetClient(raw: string): Promise<ResetResult> {
     if (disposed) return { ok: false, reset: 0, error: 'e2ee bridge is disposed' }
     const value = typeof raw === 'string' ? raw.trim() : ''
@@ -433,7 +398,6 @@ export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
       return { ok: false, approved: 0, error: `node identity is unavailable: ${messageOf(err)}` }
     }
     prunePendingHandshakes()
-    // 先摘下匹配项，避免两个并发的 approve 重复建立同一客户端。
     const matches: PendingHandshake[] = []
     for (const [clientId, pending] of pendingHandshakes) {
       if (pending.safetyNumber !== requested) continue
@@ -457,7 +421,6 @@ export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
     return { ok: true, approved }
   }
 
-  /** 拒绝待批准客户端：从队列移除并回传 REJECTED，避免客户端一直等到超时。 */
   async function rejectClients(rawSafetyNumber: string): Promise<RejectResult> {
     if (disposed) return { ok: false, rejected: 0, error: 'e2ee bridge is disposed' }
     const requested = typeof rawSafetyNumber === 'string' ? normalizeSafetyNumber(rawSafetyNumber) : ''
@@ -522,7 +485,6 @@ export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
           emitToEntry(entry, { ...err, code: 'E2EE_DISABLED' })
           return
         }
-        // 0 个共享会话也签发：远端可打开 WebUI 并新建会话。
         const sessions = deps.sharedSessions()
         const issued = deps.keys.issue(entry.clientId)
         if (!issued) {
@@ -543,7 +505,6 @@ export function createE2eeBridge(deps: E2eeBridgeDeps): E2eeBridge {
       case 'webui.release': {
         const webuiId = typeof message.webuiId === 'string' ? message.webuiId : ''
         if (!webuiId) return
-        // 只允许撤销当前客户端签发的 key。
         const issued = deps.keys.lookup(webuiId)
         if (issued && issued.clientId === entry.clientId) deps.keys.revoke(webuiId)
         return

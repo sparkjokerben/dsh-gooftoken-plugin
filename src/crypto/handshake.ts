@@ -1,9 +1,3 @@
-/**
- * 1-RTT X3DH 握手（契约 §2.3）：客户端（小程序）发起，节点（dsh）应答。
- * E2EE 的作用域是整个宿主：一次握手、一个棘轮、一个安全码对应一对
- * 「节点身份 × 客户端身份」，与会话无关。双方用 4 个 DH 与 bundle 哈希
- * 派生根密钥，再分出方向链；签名覆盖 transcript。
- */
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { hkdf } from '@noble/hashes/hkdf.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -47,7 +41,6 @@ export type HandshakeErrorCode =
   | 'IDENTITY_KEY_CHANGED'
   | 'INVALID_SIGNATURE'
   | 'UNSUPPORTED_VERSION'
-  /** 宿主在弹窗里明确拒绝了本次配对（不是验签失败）。 */
   | 'REJECTED'
 
 export interface HandshakeErr {
@@ -278,7 +271,6 @@ export function createHandshakeInit(options: CreateHandshakeInitOptions): {
   if (!verifyDeviceBundle(options.nodeKey)) {
     throw new HandshakeError('INVALID_SIGNATURE', 'node device key bundle is invalid')
   }
-  // 契约 §2.2：nodeId 必须是节点设备公钥包的 keyId，防止中继替换公钥后仍冒用原 nodeId。
   if (nodeId !== options.nodeKey.keyId) {
     throw new HandshakeError('INVALID_SIGNATURE', 'node id does not match node key bundle')
   }

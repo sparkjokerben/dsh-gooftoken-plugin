@@ -105,7 +105,6 @@ function createSandbox(): {
       })
     },
     WebSocket: FakeWebSocket,
-    // 与宿主共用同一套内建，避免跨 realm 的 instanceof 失败。
     ArrayBuffer,
     Uint8Array,
     URL,
@@ -126,7 +125,6 @@ function createSandbox(): {
 async function settle(predicate: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 300; attempt += 1) {
     if (predicate()) return
-    // WebCrypto 的 Promise 可能在宏任务中结算，微任务循环不够。
     await new Promise((resolve) => setTimeout(resolve, 0))
   }
   throw new Error('condition was not met')

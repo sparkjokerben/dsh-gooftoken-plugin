@@ -1,4 +1,3 @@
-/** Small shared presentation primitives for the GoofToken panel (inline theme styles). */
 import * as React from 'react'
 
 export const palette = {
@@ -131,7 +130,6 @@ export function Button(props: {
   )
 }
 
-/** Two-step destructive action: the first press asks for a second confirmation. */
 export function ConfirmButton(props: {
   children: React.ReactNode
   confirmLabel: string

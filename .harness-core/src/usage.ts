@@ -1,4 +1,3 @@
-/** GoofToken gateway billing introspection (`GET /v1/usage`). */
 
 export interface GatewayUsageTier {
   tierCode: string
@@ -108,7 +107,6 @@ export class GatewayUsageError extends Error {
   }
 }
 
-/** Fetch the account's billing state with an AI API key. */
 export async function fetchGatewayUsage(
   gatewayBaseUrl: string,
   apiKey: string,

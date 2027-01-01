@@ -1,10 +1,3 @@
-/**
- * 宿主共享会话的 SSE 推送（`/api/dsh-gooftoken-plugin/events`）。
- *
- * 侧栏标记不再轮询控制路由：客户端连上后立即收到当前共享集合，之后
- * 每次共享/取消共享由宿主直接推送。鉴权与 control 路由一致：复用 WebServer
- * 准入的 owner Peer，旧版 Host 回退 `connection.admit`。
- */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -30,13 +23,11 @@ interface HostContextLike {
 }
 
 export interface SharedEventsDeps {
-  /** 当前共享会话快照（每次连接与推送时读取）。 */
   shared(): readonly string[]
   log: Logger
 }
 
 export interface SharedEventsHub {
-  /** 共享集合变化时推送给所有已连接客户端。 */
   publish(sessions: readonly string[]): void
   dispose(): void
 }
@@ -63,7 +54,6 @@ function noopHub(log: Logger, reason: string): SharedEventsHub {
   return { publish() {}, dispose() {} }
 }
 
-/** 注册 SSE 路由；webServer 不可用时返回空实现。 */
 export function registerSharedEvents(ctx: Context, deps: SharedEventsDeps): SharedEventsHub {
   const webServer = serviceOf<WebServerLike>(ctx, 'webServer')
   if (!webServer?.register) return noopHub(deps.log, 'webServer 不可用，跳过共享会话推送')

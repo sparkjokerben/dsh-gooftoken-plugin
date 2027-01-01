@@ -1,4 +1,3 @@
-/** Resolve the running DSH version from its install anchor when the launcher did not set DSH_VERSION. */
 import { readFileSync } from 'node:fs'
 
 interface ProfileContextLike {

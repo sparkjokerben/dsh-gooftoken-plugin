@@ -1,4 +1,3 @@
-/** Register the GoofToken page in the sidebar and the layout's main panel seat. */
 import type { Context } from '@deepseek-ai/cordis'
 
 import { GoofTokenPanel } from './GoofTokenPanel.js'
@@ -31,11 +30,6 @@ function fallbackText(key: string): string {
   return (zh as Record<string, string>)[key] ?? key
 }
 
-/**
- * Add the sidebar row and its page. Both registrations share the panel id, so
- * selecting the row renders this page in the centre column.
- * @param ctx - browser plugin context.
- */
 export function registerGoofTokenPanel(ctx: Context): void {
   const host = ctx as unknown as PanelContext
   if (typeof host.inject !== 'function') return

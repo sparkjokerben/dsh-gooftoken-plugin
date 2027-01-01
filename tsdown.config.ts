@@ -1,10 +1,3 @@
-/**
- * Three build products:
- * - `lib/index.js`  ESM Host entry
- * - `lib/client.cjs` CJS browser factory (wrapped for `__ModuleLoader__`)
- * - `lib/crypto.js`  neutral ESM entry shared with the miniprogram
- * Declarations are bundled by tsdown so the published package stays self-contained.
- */
 import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,15 +21,9 @@ async function stripCoreModuleComments(file: string): Promise<void> {
   if (stripped !== source) await fs.writeFile(file, stripped, 'utf8')
 }
 
-/**
- * dsh concatenates client bundles into one script; wrap the factory so its
- * top-level declarations stay scoped, while keeping a Node-requireable entry
- * for the dist smoke test.
- */
 async function finalizeClient(): Promise<void> {
   await wrapClientBundle()
   await stripCoreModuleComments(join(libDir, 'client.cjs'))
-  // CJS dts output uses .d.cts; the package exposes lib/client.d.ts.
   try {
     await fs.rename(join(libDir, 'client.d.cts'), join(libDir, 'client.d.ts'))
   } catch {
@@ -92,7 +79,6 @@ export default defineConfig([
     clean: false,
     dts: true,
     outputOptions: { comments: false },
-    // The host provides React; bundling a second copy breaks hooks.
     deps: { neverBundle: ['react', 'react/jsx-runtime'] },
     outExtensions: () => ({ js: '.cjs' }),
     hooks: { 'build:prepare': cleanLib },

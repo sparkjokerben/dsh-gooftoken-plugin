@@ -1,17 +1,8 @@
-/**
- * 会话共享桥（契约 §2、§6）：按 session 显式开启/关闭远控。
- * 远控不再以共享会话为前提：宿主登录后隧道即保持在线，小程序可打开 WebUI
- * 并在其中新建会话；共享集合只决定 WebUI 里哪些会话可见可操作（新建的顶层
- * 会话会自动共享，恢复/打开的旧会话需手动开启）。E2EE 与安全码是宿主级概念，
- * 见 `e2ee-bridge.ts`，本桥不参与任何密钥或棘轮状态。
- */
 import type { Logger } from './config.js'
 
 export interface SessionBridgeDeps {
   log: Logger
-  /** 共享集合变化后触发隧道建立/断开或 state.sync。 */
   onStateChanged(): void
-  /** 单个会话的共享状态变化（用于给已打开的远端 WebUI 补发事件）。 */
   onSharedChanged?(sessionId: string, shared: boolean): void
 }
 
@@ -20,7 +11,6 @@ export type SessionToggleErrorCode = 'REMOTE_QUOTA_EXCEEDED'
 export interface SessionToggleResult {
   ok: boolean
   error?: string
-  /** 配额门面拒绝时标记，便于命令层原样展示配额提示。 */
   code?: SessionToggleErrorCode
 }
 
@@ -37,7 +27,6 @@ function messageOf(value: unknown): string {
   return value instanceof Error ? value.message : String(value)
 }
 
-/** 创建会话共享桥；共享集合只保存在内存，dispose() 负责清理。 */
 export function createSessionBridge(deps: SessionBridgeDeps): SessionBridge {
   const sharedIds: string[] = []
   let disposed = false

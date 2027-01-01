@@ -1,4 +1,3 @@
-/** Account section: sign-in device flow, profile facts, and sign-out. */
 import * as React from 'react'
 
 import type { AccountState, ControlResponse } from '../control.js'

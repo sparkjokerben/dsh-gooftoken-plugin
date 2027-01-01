@@ -1,12 +1,3 @@
-/**
- * Web 客户端入口。
- *
- * 1. 注册左侧「若智词元」面板（sidebar.panellist + main）：账号、额度、模型、
- *    搜索服务与宿主级远控开关都在面板里完成，不再有 `/gt` 命令配置。
- * 2. 会话行尾/悬停卡片继续标记已共享会话；宿主通过 SSE 推送共享集合。
- * 3. 宿主级 E2EE 首次连接仍在页面内弹配对确认；中继代理页（手机远控页）只看不弹。
- * 4. 宿主插件图变化时整页重载，让启停的 UI 插件立即生效。
- */
 import * as React from 'react'
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -41,9 +32,6 @@ interface SlotsLike {
   register(options: Record<string, unknown>, component: unknown): unknown
 }
 
-/* -------------------------------------------------------------------------- */
-/* 共享会话标记                                                                  */
-/* -------------------------------------------------------------------------- */
 
 const SHARED_EVENTS_ENDPOINT = 'api/dsh-gooftoken-plugin/events'
 
@@ -52,7 +40,6 @@ function documentHidden(): boolean {
   return doc?.visibilityState === 'hidden'
 }
 
-/** 订阅宿主推送的共享集合；EventSource 自带重连，重连首帧即完整快照。 */
 function startSharedEvents(): () => void {
   const scope = globalThis as unknown as {
     EventSource?: new (url: string) => PluginEventSourceLike
@@ -195,7 +182,6 @@ function RemoteSharedHoverBadge({ sessionId }: SessionHeaderProps): React.ReactE
 }
 
 function registerSharedBadge(ctx: Context): void {
-  // 中继页的会话列表本来就只含共享会话，标记没有区分度。
   if (servedThroughRelay()) return
   const host = ctx as unknown as InjectableContextLike & {
     effect?(run: () => unknown, label?: string): unknown
@@ -232,9 +218,6 @@ function registerSharedBadge(ctx: Context): void {
   }
 }
 
-/* -------------------------------------------------------------------------- */
-/* 宿主级 E2EE 配对确认                                                          */
-/* -------------------------------------------------------------------------- */
 
 interface PairingRequestState {
   clientId: string
@@ -439,9 +422,6 @@ function registerPairingPrompt(ctx: Context): void {
   }
 }
 
-/* -------------------------------------------------------------------------- */
-/* 插件图变化后整页重载                                                          */
-/* -------------------------------------------------------------------------- */
 
 interface PluginEventsServiceLike {
   follow(signal: AbortSignal): AsyncIterable<unknown>

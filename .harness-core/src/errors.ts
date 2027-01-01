@@ -1,4 +1,3 @@
-/** Error surface shared by the core service and every harness adapter. */
 
 export type GoofTokenErrorCode =
   | 'CONFIG_INVALID'
@@ -25,7 +24,6 @@ export type GoofTokenErrorCode =
 export class GoofTokenError extends Error {
   readonly code: GoofTokenErrorCode
   readonly status?: number
-  /** OAuth/OIDC protocol error code such as `authorization_pending` or `invalid_grant`. */
   readonly oauthError?: string
 
   constructor(

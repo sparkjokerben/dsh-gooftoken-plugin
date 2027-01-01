@@ -1,4 +1,3 @@
-/** The GoofToken sidebar page: account, quota, models, search, and host remote control. */
 import * as React from 'react'
 
 import {
@@ -18,7 +17,6 @@ import { SearchSection } from './SearchSection.js'
 import { format, zh, type PanelKey } from './locales.js'
 import { Button, Notice, type NoticeState, palette } from './ui.js'
 
-/** Slot-injected props: the framework passes only `t` and runtime seats we do not read. */
 export interface GoofTokenPanelProps {
   t?: (key: string) => string
   [key: string]: unknown

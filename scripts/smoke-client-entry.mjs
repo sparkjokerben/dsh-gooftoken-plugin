@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * 发布产物冒烟：按包导出真实加载 client 入口（require + import），
- * 断言 apply/default 可调用，并注册侧栏面板、共享标记与配对弹层。需先 build。
- */
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -73,7 +69,6 @@ function assertApplies(apply, source) {
   )
 }
 
-/** React 必须由宿主提供：产物只能外部引用，不得内嵌实现（否则 hooks dispatcher 分裂）。 */
 function assertReactExternal() {
   let artifact
   try {

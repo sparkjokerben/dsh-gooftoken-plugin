@@ -1,6 +1,3 @@
-/**
- * 设备长期密钥包：Ed25519 签名身份 + X25519 身份 DH + 签名预共享密钥（SPK）。
- */
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 

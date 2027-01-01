@@ -1,7 +1,3 @@
-/**
- * 订阅消息桥：仅对已共享的 session 触发审批/提问/回合结束提醒。
- * 正常放行本地 answerer（next()），交互结算或 abort 时立即撤销尚未投递的提醒。
- */
 import { randomUUID } from 'node:crypto'
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -15,7 +11,6 @@ export interface NotifyBridgeDeps {
   log: Logger
   tunnel: Tunnel
   isShared(sessionId: string): boolean
-  /** 会话标题，用作「事件名称」；取不到时回退为通用名称。 */
   sessionTitle?(sessionId: string): string
 }
 
@@ -76,7 +71,6 @@ export function createNotifyBridge(ctx: Context, deps: NotifyBridgeDeps): Notify
 
   function sessionLabel(sessionId: string): string {
     try {
-      // 订阅消息 thing 值不接受换行等控制字符。
       const title = deps.sessionTitle?.(sessionId)?.replace(/\s+/g, ' ').trim()
       if (title) return title
     } catch {
@@ -120,14 +114,12 @@ export function createNotifyBridge(ctx: Context, deps: NotifyBridgeDeps): Notify
     return eventId
   }
 
-  /** 交互在宽限窗口内已结算：让中继撤销本次订阅消息投递。 */
   function cancel(eventId: string): void {
     if (disposed || !eventId) return
     if (deps.tunnel.status !== 'online') return
     deps.tunnel.sendText({ t: 'notify.cancel', eventId })
   }
 
-  /** 放行本地 answerer，并在结算/中止时撤销订阅消息。 */
   function guard<T>(run: () => Promise<T> | T, eventId: string | undefined, signal?: AbortSignal): Promise<T> {
     let settled = false
     const settle = (): void => {
@@ -223,7 +215,6 @@ export function createNotifyBridge(ctx: Context, deps: NotifyBridgeDeps): Notify
     }
   }
 
-  // 必须先于本地交互应答器执行：后者可能直接接管瀑布流而不调用 next()。
   onHostEvent('approval/request', onApprovalRequest, { prepend: true })
   onHostEvent('user-questions/request', onQuestionRequest, { prepend: true })
   onHostEvent('session/event', onSessionEvent)

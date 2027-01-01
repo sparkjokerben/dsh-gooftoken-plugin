@@ -1,4 +1,3 @@
-/** Official deployment defaults shared by every GoofToken harness plugin. */
 
 export const GOOFTOKEN_ISSUER = 'https://www.gooftoken.cloud'
 export const GOOFTOKEN_GATEWAY = 'https://code.gooftoken.cloud'
@@ -6,7 +5,6 @@ export const GOOFTOKEN_SEARCH_MODEL = 'gt-search'
 export const GOOFTOKEN_SEARCH_PROVIDER = 'deepseek-official'
 export const GOOFTOKEN_API_KEY_NAME = 'dsh-gooftoken-plugin'
 
-/** Official OIDC public native client ids keyed by harness id. */
 export const HARNESS_CLIENT_IDS = {
   dsh: 'dsh-gooftoken-plugin',
   opencode: 'opencode-gooftoken-plugin',
@@ -17,7 +15,6 @@ export const HARNESS_CLIENT_IDS = {
   cursor: 'cursor-gooftoken-plugin',
 } as const
 
-/** Resolve a harness default client id; unknown harnesses use `<harness>-gooftoken-plugin`. */
 export function clientIdForHarness(harness: string): string {
   const key = harness.trim()
   if (!key) return HARNESS_CLIENT_IDS.dsh

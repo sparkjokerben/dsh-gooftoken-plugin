@@ -59,7 +59,6 @@ describe('webui key registry', () => {
     expect(registry.issue('e')).not.toBeNull()
     expect(registry.issue('f')).toBeNull()
 
-    // 撤销后可以重新签发一把新 key。
     expect(registry.revoke(first.webuiId)).toBe(true)
     const renewed = registry.issue('a')
     expect(renewed).not.toBeNull()

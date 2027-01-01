@@ -111,7 +111,6 @@ describe('webui popup fallback', () => {
 
     expect(menu.props.get('position')).toBe('fixed')
     expect(menu.props.get('left')).toBe('20px')
-    // 停在触发器上方，留 8px 间距。
     expect(menu.props.get('top')).toBe('616px')
     expect(menu.props.get('bottom')).toBe('auto')
   })
@@ -152,7 +151,6 @@ describe('webui popup fallback', () => {
     runFallback({ popups: [dialog], tapTarget: trigger })
 
     expect(dialog.props.get('position')).toBe('fixed')
-    // 触发器上方放得下：贴住触发器上沿。
     expect(dialog.props.get('top')).toBe('652px')
     expect(dialog.props.get('left')).toBe('40px')
   })

@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * 生成固定文件名的离线安装包：release/dsh-gooftoken-plugin.tgz。
- * 默认先执行构建；`--skip-build` 可复用现有 lib。
- */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -39,7 +35,6 @@ const output = execFileSync(
     stdio: ['ignore', 'pipe', 'inherit'],
   },
 )
-// prepare 或 npm notice 可能混入 stdout，从首个 JSON 分隔符开始解析。
 const jsonStart = output.search(/[[{]/)
 if (jsonStart < 0) {
   console.error(`npm pack 未返回 JSON：${output}`)

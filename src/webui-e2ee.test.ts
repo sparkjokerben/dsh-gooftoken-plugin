@@ -19,7 +19,6 @@ describe('webui-e2ee', () => {
     const sealed = seal(KEY, plaintext)
     expect(sealed.byteLength).toBe(E2EE_IV_BYTES + plaintext.byteLength + E2EE_TAG_BYTES)
     expect(Buffer.from(open(KEY, sealed)).toString('utf8')).toBe('hello webui')
-    // 每次加密使用新 IV。
     expect(Buffer.from(seal(KEY, plaintext)).equals(Buffer.from(sealed))).toBe(false)
   })
 

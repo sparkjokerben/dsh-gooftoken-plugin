@@ -120,7 +120,6 @@ describe('X3DH handshake', () => {
       nodeKey: node.bundle,
       rng: createSeededRng(seed(31)),
     })
-    // 两帧只有临时密钥不同：没有 sessionId 参与 transcript。
     expect(first.init).not.toHaveProperty('sessionId')
     expect(first.init.nodeId).toBe(node.bundle.keyId)
     expect(first.init.clientId).toBe('client-1')

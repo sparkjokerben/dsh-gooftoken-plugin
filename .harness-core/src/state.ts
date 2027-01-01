@@ -1,4 +1,3 @@
-/** Durable per-harness state: grant, pending login, account and API key. */
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
@@ -121,7 +120,6 @@ function parseState(value: unknown): StoredState {
   }
 }
 
-/** Remove undefined values so hand-edited files stay stable. */
 function jsonValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(jsonValue)
   if (value !== null && typeof value === 'object') {
@@ -149,7 +147,6 @@ export function createMemoryStore(initial?: StoredState): StateStore {
   }
 }
 
-/** JSON file store with 0600 permissions and atomic replacement. */
 export function createFileStore(path: string): StateStore {
   let writeChain: Promise<void> = Promise.resolve()
   const readState = async (): Promise<StoredState> => {

@@ -1,4 +1,3 @@
-/** High-level GoofToken operations shared by every harness adapter. */
 import { fetchUserInfo } from './account.js'
 import { defaultStatePath, resolveConfig, type ConfigOverrides } from './config.js'
 import { GoofTokenError, messageOf } from './errors.js'
@@ -92,7 +91,6 @@ function isTransient(error: unknown): boolean {
   return isTransientOidcFailure(error)
 }
 
-/** Coalesce a login attempt's account details without dropping existing claims. */
 function mergeAccount(current: AccountRecord | undefined, incoming: AccountRecord): AccountRecord {
   const next: AccountRecord = { ...current }
   for (const [key, value] of Object.entries(incoming) as Array<[keyof AccountRecord, unknown]>) {
@@ -174,7 +172,6 @@ export class GoofTokenService {
     return challengeOf({ version: 1, pendingLogin: pending })!
   }
 
-  /** One polling attempt; safe to call repeatedly from an agent or status loop. */
   async pollLogin(): Promise<LoginPoll> {
     const state = await this.store.read()
     const pending = state.pendingLogin
@@ -244,7 +241,6 @@ export class GoofTokenService {
     }
     const next: StoredState = { ...state, grant }
     delete next.pendingLogin
-    // A new login may belong to another account; never reuse the previous key or selection.
     delete next.credential
     delete next.selection
     let account = state.account
@@ -265,7 +261,6 @@ export class GoofTokenService {
     return { status: 'authorized', grant, account }
   }
 
-  /** Wait for device authorization; useful for CLI and interactive commands. */
   async waitForLogin(options: WaitForLoginOptions = {}): Promise<Grant> {
     const state = await this.store.read()
     if (state.pendingLogin && state.pendingLogin.expiresAt > this.now()) {
@@ -274,7 +269,6 @@ export class GoofTokenService {
       const challenge = await this.beginLogin()
       await options.onChallenge?.(challenge)
     } else {
-      // Already logged in; still keep the method idempotent.
       return state.grant
     }
 
@@ -308,7 +302,6 @@ export class GoofTokenService {
     throw new GoofTokenError('LOGIN_EXPIRED', '登录超时：短码已过期或网络中断，请重新登录。')
   }
 
-  /** Device-code request can be retried safely: no code has been issued yet. */
   private async startDeviceWithRetry() {
     let lastError: unknown
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -332,7 +325,6 @@ export class GoofTokenService {
     await this.store.write(next)
   }
 
-  /** Resolve a usable grant, refreshing it shortly before expiry. */
   async ensureGrant(): Promise<Grant> {
     const state = await this.store.read()
     const grant = state.grant
@@ -367,7 +359,6 @@ export class GoofTokenService {
     return next
   }
 
-  /** Force a refresh even when the access token has not reached the expiry margin. */
   private async refreshGrantNow(): Promise<Grant> {
     const state = await this.store.read()
     const grant = state.grant
@@ -390,7 +381,6 @@ export class GoofTokenService {
     return next
   }
 
-  /** Manual key path used when the server does not expose provisioning. */
   async setManualCredential(apiKey: string, gatewayBaseUrl?: string): Promise<Credentials> {
     const key = apiKey.trim()
     if (!key) throw new GoofTokenError('SETUP_INVALID', 'API Key 不能为空。')
@@ -414,10 +404,6 @@ export class GoofTokenService {
     return { key, gatewayBaseUrl: gateway, source: 'manual', account: (await this.store.read()).account }
   }
 
-  /**
-   * Ensure a provisioned (or manual) key exists and return it.
-   * Auto provisioning is idempotent on the server and reuses the user's key.
-   */
   async ensureCredentials(): Promise<Credentials> {
     const state = await this.store.read()
     if (state.credential?.value) {
@@ -527,7 +513,6 @@ export class GoofTokenService {
     return usage
   }
 
-  /** Catalog + a valid model selection, provisioning credentials when needed. */
   async setupSnapshot(ids?: readonly string[], preferred = ''): Promise<SetupSnapshot> {
     const credentials = await this.ensureCredentials()
     const catalog = await this.models()
@@ -594,7 +579,6 @@ export class GoofTokenService {
     this.invalidateCaches()
   }
 
-  /** Drop process-local caches after login, logout or credential changes. */
   invalidateCaches(): void {
     this.modelsCache = null
     this.usageCache = null

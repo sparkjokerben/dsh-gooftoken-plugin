@@ -39,7 +39,6 @@ describe('session sharing bridge', () => {
     expect(harness.bridge.status()).toEqual({ shared: true })
     expect(harness.onStateChanged).toHaveBeenCalledTimes(1)
 
-    // 重复开启不重复触发同步。
     await harness.bridge.toggle(SESSION_ID, true)
     expect(harness.onStateChanged).toHaveBeenCalledTimes(1)
 
@@ -48,7 +47,6 @@ describe('session sharing bridge', () => {
     expect(harness.bridge.shared).toEqual([])
     expect(harness.bridge.status(SESSION_ID)).toEqual({ shared: false })
     expect(harness.onStateChanged).toHaveBeenCalledTimes(2)
-    // 每次真实变化都要通知远端 WebUI 补发/撤销会话事件。
     expect(harness.onSharedChanged.mock.calls).toEqual([
       [SESSION_ID, true],
       [SESSION_ID, false],
@@ -95,7 +93,6 @@ describe('session sharing bridge', () => {
     expect(harness.bridge.shared).toEqual([])
     expect(harness.onStateChanged.mock.calls.length).toBe(calls + 1)
 
-    // 已经清空时不再触发额外的 state.sync。
     await harness.bridge.stopAll()
     expect(harness.onStateChanged.mock.calls.length).toBe(calls + 1)
     harness.bridge.dispose()

@@ -24,7 +24,6 @@ export interface RecordedRequest {
   body: string
 }
 
-/** Route fake fetch by path; token responses are consumed in order. */
 export function createFakeFetch(endpoints: FakeEndpoints): { fetch: typeof fetch; requests: RecordedRequest[] } {
   const requests: RecordedRequest[] = []
   let tokenIndex = 0

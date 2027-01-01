@@ -1,4 +1,3 @@
-/** OIDC native client for RFC 8628 device authorization. */
 import {
   DEFAULT_EXPIRES_IN_SECONDS,
   DEFAULT_INTERVAL_SECONDS,
@@ -108,7 +107,6 @@ export function isTransientOidcFailure(error: unknown): boolean {
   if (error.code === 'OIDC_NETWORK' || error.code === 'OIDC_TIMEOUT') return true
   if (error.code !== 'OIDC_FAILED') return false
   if (error.oauthError === 'temporarily_unavailable') return true
-  // HTML gateway errors, 5xx and 429 are retryable; other 4xx are terminal.
   return error.status === undefined || error.status >= 500 || error.status === 429
 }
 
@@ -223,7 +221,6 @@ export function createOidcClient(deps: OidcDeps): OidcClient {
       } catch (error) {
         if (error instanceof GoofTokenError && error.code === 'OIDC_FAILED') {
           if (isTransientOidcFailure(error)) throw error
-          // Only an explicitly rejected refresh token invalidates the local grant.
           if (error.oauthError === 'invalid_grant' || error.oauthError === 'invalid_client' || error.status === 400) return null
           throw error
         }

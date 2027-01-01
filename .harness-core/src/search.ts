@@ -1,4 +1,3 @@
-/** GoofToken native web search through the `gt-search` gateway model. */
 import { GOOFTOKEN_SEARCH_MODEL } from './constants.js'
 import { GoofTokenError, messageOf } from './errors.js'
 
@@ -33,10 +32,6 @@ export interface SearchOptions {
   timeoutMs?: number
 }
 
-/**
- * Run one search through the gateway's DSH-native web_search adapter.
- * The gateway requires the Anthropic native web_search tool and rejects streaming.
- */
 export async function searchWeb(
   gatewayBaseUrl: string,
   apiKey: string,

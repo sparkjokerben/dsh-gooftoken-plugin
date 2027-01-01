@@ -174,7 +174,6 @@ async function connectClient(
     nodeId: harness.nodeIdentity.bundle.keyId,
     msg: created.init,
   })
-  // 首次连接需要主机显式批准安全码后节点才应答 ack。
   await vi.waitFor(() => {
     expect(harness.bridge.pendingApprovals()).toHaveLength(1)
   })
@@ -239,7 +238,6 @@ describe('host-level E2EE bridge', () => {
     const { reader } = await connectClient(harness)
     expect(harness.bridge.pendingApprovals()).toHaveLength(0)
 
-    // 会话集合变化不影响宿主级配对：同一客户端再次握手不再需要批准。
     harness.shared.push('session-2')
     const created = createHandshakeInit({
       nodeId: harness.nodeIdentity.bundle.keyId,
@@ -297,7 +295,6 @@ describe('host-level E2EE bridge', () => {
     await vi.waitFor(() => {
       expect(harness.bridge.pendingApprovals()).toHaveLength(1)
     })
-    // 批准前不得回 ack，也不得钉死身份。
     expect(harness.tunnelText).toHaveLength(0)
     expect(harness.pins[harness.clientId]).toBeUndefined()
     const pending = harness.bridge.pendingApprovals()[0]
@@ -308,7 +305,6 @@ describe('host-level E2EE bridge', () => {
     expect(wrong.ok).toBe(false)
     expect(harness.tunnelText).toHaveLength(0)
 
-    // 接受无分隔的 20 位数字，主机输入习惯不必严格匹配分组。
     const approved = await harness.bridge.approve(pending.safetyNumber.replace(/\s/g, ''))
     expect(approved).toEqual({ ok: true, approved: 1 })
     expect(harness.bridge.pendingApprovals()).toHaveLength(0)
@@ -451,7 +447,6 @@ describe('host-level E2EE bridge', () => {
       expect(harness.bridge.pendingApprovals()).toHaveLength(1)
     })
     expect(harness.bridge.pendingApprovals()[0]).toMatchObject({ clientId: harness.clientId })
-    // 首次连接仍需主机批准，批准前不发送 ack。
     expect(harness.tunnelText).toHaveLength(0)
 
     harness.bridge.dispose()
@@ -529,7 +524,6 @@ describe('host-level E2EE bridge', () => {
     await flush()
     expect(harness.keys.lookup(issued.webuiId)).toBeUndefined()
 
-    // 退出登录/插件卸载会撤销该客户端剩余的全部 key。
     sendEncrypted(harness, ratchet, { t: 'webui.prepare', v: 1, requestId: 'req-2' })
     await flush()
     const second = reader.next() as { webuiId: string }
@@ -570,7 +564,6 @@ describe('host-level E2EE bridge', () => {
     expect(reader.next()).toMatchObject({ t: 'webui.prepare.err', requestId: 'off', code: 'E2EE_DISABLED' })
 
     harness.deps.webuiE2ee = true
-    // 宿主级密钥表被其它客户端占满后，新的 prepare 返回 KEY_STORE_FULL。
     for (let index = 0; index < 16; index += 1) {
       expect(harness.keys.issue(`other-${index}`)).not.toBeNull()
     }
@@ -616,7 +609,6 @@ describe('host-level E2EE bridge', () => {
     const envFrames = harness.tunnelText.filter((frame) => frame.t === 'e2ee.env')
     expect(envFrames).toHaveLength(1)
     expect(secondRatchet.decryptJson(envFrames[0].frame as never)).toEqual({ t: 'pong', ts: 7 })
-    // 第一个客户端的棘轮解不开发给第二个客户端的帧：棘轮按客户端而不是按会话路由。
     expect(() => first.ratchet.decrypt(envFrames[0].frame as never)).toThrow()
     expect(harness.bridge.clients()).toHaveLength(2)
 

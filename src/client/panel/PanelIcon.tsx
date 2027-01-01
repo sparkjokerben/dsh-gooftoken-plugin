@@ -1,4 +1,3 @@
-/** Sidebar glyph for the GoofToken panel; the sidebar owns the row label and tooltip. */
 import * as React from 'react'
 
 export function PanelIcon(props: { size?: number; active?: boolean }): React.ReactElement {

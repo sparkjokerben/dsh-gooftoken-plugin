@@ -1,4 +1,3 @@
-/** Remote-control section: host switches, shared sessions, and paired devices. */
 import * as React from 'react'
 
 import type { ControlResponse, E2eeClient, PanelHostState, PanelSession } from '../control.js'

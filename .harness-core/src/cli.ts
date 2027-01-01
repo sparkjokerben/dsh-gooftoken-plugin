@@ -1,4 +1,3 @@
-/** Generic CLI shared by terminal-based harness plugins. */
 import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 
@@ -84,7 +83,6 @@ function listFlag(flags: Flags, ...names: string[]): string[] {
 
 export function openBrowser(url: string): void {
   const platform = process.platform
-  // Never route a URL through `cmd /c start`: a query string containing `&` is a shell separator.
   const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'rundll32' : 'xdg-open'
   const args = platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url]
   try {
@@ -96,7 +94,6 @@ export function openBrowser(url: string): void {
   }
 }
 
-/** Read a secret from stdin so it never appears in argv or shell history. */
 export async function readSecretFromStdin(prompt = 'API Key: '): Promise<string> {
   const { createInterface } = await import('node:readline/promises')
   const rl = createInterface({ input: process.stdin, output: process.stderr })

@@ -1,4 +1,3 @@
-/** Panel copy for the GoofToken sidebar page. */
 export const NS = 'gooftoken.panel'
 
 export const zh = {

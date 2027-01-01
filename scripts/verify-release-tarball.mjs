@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-/**
- * 发布包冒烟：打包 dsh-gooftoken-plugin，解包后逐项断言必需文件并做 require/import 冒烟。
- * 依赖构建产物 lib/（target test-dist 已声明 dependsOn build）。
- */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -47,7 +43,6 @@ try {
     process.exit(1)
   }
 
-  // 从解包目录真实加载：模块解析沿目录向上命中工作区 node_modules。
   const root = join(unpack, 'package')
   const require = createRequire(join(root, 'package.json'))
   const cjs = require(join(root, 'lib/client.cjs'))

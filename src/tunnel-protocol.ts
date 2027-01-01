@@ -1,8 +1,3 @@
-/**
- * 隧道协议类型与编解码（契约 §3）：文本帧 JSON + 6 字节二进制头
- * `kind:u8 | flags:u8 | streamId:u32be`，单帧负载 ≤ 64 KiB；WS 消息可用
- * flags bit0 分片并由接收端重组。
- */
 import type {
   DeviceKeyBundle,
   EncryptedFrame,
@@ -18,11 +13,9 @@ export interface SessionSummary {
   title: string
   cwd: string
   status: SessionStatus
-  /** 尚未发送首条消息的空白会话不占远控配额。 */
   blank?: boolean
 }
 
-/** 通用帧外形；所有具名帧都扩展它，便于统一收发。 */
 export interface TunnelFrame {
   t: string
   [key: string]: unknown
@@ -38,7 +31,6 @@ export interface HelloFrame extends TunnelFrame {
   pluginVersion: string
   sessions: SessionSummary[]
   publicKey: DeviceKeyBundle
-  /** 是否启用 WebUI 数据面 E2EE；小程序据此决定是否在打开 WebUI 前握手取 key。 */
   e2ee: boolean
 }
 
@@ -48,9 +40,7 @@ export interface HelloAckFrame extends TunnelFrame {
   nodeId: string
   userId: number
   tierCode: string
-  /** 账号档位允许的共享会话上限；<=0 表示不限。 */
   maxSessions: number
-  /** 账号所有在线宿主的共享会话合计。 */
   usedSessions: number
 }
 
@@ -59,7 +49,6 @@ export interface StateSyncFrame extends TunnelFrame {
   sessions: SessionSummary[]
   publicKey: DeviceKeyBundle
   e2ee: boolean
-  /** 宿主显示名；BFF 据此更新小程序列表标题。 */
   hostname?: string
 }
 
@@ -90,7 +79,6 @@ export interface NotifyCancelFrame extends TunnelFrame {
   eventId: string
 }
 
-/** 插件→BFF 的握手消息。 */
 export interface E2eeMsgFromNodeFrame extends TunnelFrame {
   t: 'e2ee.msg'
   nodeId: string
@@ -98,7 +86,6 @@ export interface E2eeMsgFromNodeFrame extends TunnelFrame {
   msg: HandshakeInit | HandshakeErr
 }
 
-/** BFF→插件的握手消息。 */
 export interface E2eeMsgFromBffFrame extends TunnelFrame {
   t: 'e2ee.msg'
   nodeId: string
@@ -107,7 +94,6 @@ export interface E2eeMsgFromBffFrame extends TunnelFrame {
   msg: HandshakeInit
 }
 
-/** BFF→小程序的握手消息（插件不发送，用于契约完整性）。 */
 export interface E2eeMsgToClientFrame extends TunnelFrame {
   t: 'e2ee.msg'
   nodeId: string
@@ -194,9 +180,7 @@ export const TUNNEL_SUBPROTOCOL = 'gt-remote-tunnel.v2'
 export const TUNNEL_CONNECT_PATH = '/dsh-tunnel/connect'
 export const BINARY_HEADER_BYTES = 6
 export const MAX_BINARY_PAYLOAD_BYTES = 64 * 1024
-/** 单条 WS 消息（跨分片重组后）上限，防止分片耗尽内存。 */
 export const MAX_WS_MESSAGE_BYTES = 16 * 1024 * 1024
-/** flags bit0：同一条 WS 消息还有后续分片。 */
 export const BINARY_FLAG_MORE = 0x01
 
 export const BINARY_KIND_HTTP_BODY = 0x01
@@ -214,7 +198,6 @@ export interface BinaryFrame {
   kind: BinaryKind
   streamId: number
   payload: Uint8Array
-  /** 同一条 WS 消息还有后续分片（仅 0x11/0x12）。 */
   more: boolean
 }
 

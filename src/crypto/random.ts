@@ -1,7 +1,3 @@
-/**
- * 显式注入的随机源。小程序没有 globalThis.crypto 时用 wx.getRandomValues 取一次 32B
- * 种子交给 createSeededRng，其余场景直接使用 systemRng。
- */
 import { chacha20 } from '@noble/ciphers/chacha.js'
 
 import { assertBytes } from './encoding'
@@ -45,10 +41,6 @@ export function systemRng(length: number): Uint8Array {
   return out
 }
 
-/**
- * ChaCha20 keystream 派生的确定性 RNG。每次调用使用独立的 32-bit 流编号写入 nonce，
- * 同一种子必然复现同一字节序列。
- */
 export function createSeededRng(seed: Uint8Array): Rng {
   const key = assertBytes(seed, 'createSeededRng(seed)', 32).slice()
   let streamCounter = 0

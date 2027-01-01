@@ -1,4 +1,3 @@
-/** Minimal MCP stdio server exposing GoofToken account, quota, catalog and search tools. */
 import { createInterface } from 'node:readline'
 
 import { messageOf } from './errors.js'

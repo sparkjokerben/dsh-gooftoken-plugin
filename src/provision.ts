@@ -1,4 +1,3 @@
-/** Server-issued GoofToken AI API key provisioning; shared protocol lives in the harness core. */
 import { GoofTokenError } from '../../gooftoken-harness-core/src/errors.js'
 import {
   provisionAccount as coreProvisionAccount,
@@ -63,7 +62,6 @@ function asProvisionError(error: unknown): ProvisionError {
   return new ProvisionError('PROVISION_FAILED', message, { cause: error })
 }
 
-/** Exchange a valid OIDC grant for the account's dedicated AI API key. */
 export async function provisionAccount(
   grant: Grant,
   options: { fetch?: typeof fetch; timeoutMs?: number; sleep?: (ms: number) => Promise<void> } = {},

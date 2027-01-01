@@ -1,4 +1,3 @@
-/** Server-issued GoofToken AI API key provisioning. */
 import { GOOFTOKEN_API_KEY_NAME, PROVISION_PATH } from './constants.js'
 import { GoofTokenError, messageOf } from './errors.js'
 import type { Grant } from './types.js'
@@ -62,7 +61,6 @@ export interface ProvisionDeps {
   sleep?: (ms: number) => Promise<void>
 }
 
-/** Exchange a valid OIDC grant for the account's dedicated AI API key. */
 export async function provisionAccount(grant: Grant, deps: ProvisionDeps = {}): Promise<ProvisionResult> {
   const fetchImpl = deps.fetch ?? globalThis.fetch
   const timeoutMs = deps.timeoutMs ?? 15_000

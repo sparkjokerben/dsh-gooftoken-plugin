@@ -1,4 +1,3 @@
-/** Plugin configuration with official deployment defaults and loopback overrides. */
 import z from '@deepseek-ai/schemastery'
 
 import {
@@ -8,10 +7,8 @@ import {
   GOOFTOKEN_RELAY,
 } from './constants.js'
 
-/** Logger surface shared by the Host modules. */
 export type Logger = Pick<Console, 'debug' | 'info' | 'warn' | 'error'>
 
-/** Protocol used to reach the GoofToken model gateway. */
 export type ModelProtocol =
   | 'anthropic-messages'
   | 'openai-completions'
@@ -20,23 +17,17 @@ export type ModelProtocol =
 
 export interface Config {
   enabled: boolean
-  /** Loopback override for local integration; empty keeps the official issuer. */
   issuerUrl?: string
-  /** Loopback override for local integration; empty keeps the official relay. */
   relayUrl?: string
-  /** Loopback override for local integration; empty keeps the official gateway. */
   gatewayUrl?: string
-  /** OIDC client id override for local integration. */
   clientId?: string
   nodeName?: string
   notifyOnTurnEnd: boolean
   notifyOnApproval: boolean
-  /** WebUI data-plane E2EE (HTTP body / WS messages); failures fall back to plaintext. */
   webuiE2ee: boolean
   defaultModel?: string
 }
 
-/** Schemastery configuration; field names match {@link Config}. */
 export const Config = z.object({
   enabled: z.boolean().default(true),
   issuerUrl: z.string().default(''),
@@ -50,7 +41,6 @@ export const Config = z.object({
   defaultModel: z.string().default(''),
 })
 
-/** Defaults used by callers that pass no configuration object. */
 export const DEFAULT_CONFIG: Config = {
   enabled: true,
   issuerUrl: '',
@@ -76,7 +66,6 @@ export interface ResolvedConfig {
   defaultModel: string
 }
 
-/** Optional internal overrides used by tests and internal callers. */
 export interface AddressOverrides {
   issuerUrl?: string
   relayUrl?: string
@@ -84,7 +73,6 @@ export interface AddressOverrides {
   gatewayFallback?: string
 }
 
-/** Default host display name; the sidebar panel's host-title field can override it. */
 export const DEFAULT_NODE_NAME = 'DeepSeek Harness'
 
 export type ConfigErrorCode = 'REMOTE_CONFIG_INVALID_ISSUER' | 'REMOTE_CONFIG_INVALID_RELAY' | 'REMOTE_CONFIG_INVALID_GATEWAY'
@@ -151,7 +139,6 @@ function normalizeRelay(raw: string): string {
   return text
 }
 
-/** Resolve configuration: official addresses by default, loopback overrides for local integration. */
 export function resolveConfig(
   config: Config = DEFAULT_CONFIG,
   overrides: AddressOverrides = {},
@@ -167,8 +154,6 @@ export function resolveConfig(
   const relayUrl = normalizeRelay(relayInternal ?? relayOverride ?? GOOFTOKEN_RELAY)
   const gatewayFallback = normalizeHttp(gatewayInternal ?? gatewayOverride ?? GOOFTOKEN_GATEWAY, 'REMOTE_CONFIG_INVALID_GATEWAY')
 
-  // Public config is for local integration only; tests may still pass trusted
-  // AddressOverrides for arbitrary fixture domains.
   if (issuerInternal === undefined && issuerOverride !== undefined && issuerUrl !== GOOFTOKEN_ISSUER && !isLoopbackUrl(issuerUrl)) {
     throw new ConfigError('REMOTE_CONFIG_INVALID_ISSUER', 'issuerUrl override must point at loopback for local integration')
   }
@@ -192,7 +177,6 @@ export function resolveConfig(
   }
 }
 
-/** Derive the deployment host recorded with a grant. */
 export function resolveDomain(issuerUrl: string): string {
   try {
     return new URL(issuerUrl).host

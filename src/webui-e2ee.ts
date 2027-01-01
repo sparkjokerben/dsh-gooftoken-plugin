@@ -1,12 +1,7 @@
-/**
- * WebUI 数据面 E2EE 的 Node 侧实现：AES-256-GCM，载荷格式
- * `iv(12B) | ciphertext | tag(16B)`；页面 shim 用 WebCrypto 按同一格式加解密。
- */
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 
 export const E2EE_IV_BYTES = 12
 export const E2EE_TAG_BYTES = 16
-/** WS 密文比明文多出的字节：type(1) + iv(12) + tag(16)。 */
 export const E2EE_WS_OVERHEAD_BYTES = 1 + E2EE_IV_BYTES + E2EE_TAG_BYTES
 export const MAX_E2EE_RESPONSE_BYTES = 16 * 1024 * 1024
 export const E2EE_WS_TEXT = 0
@@ -46,7 +41,6 @@ export function open(keyB64: string, payload: Uint8Array): Uint8Array {
   return Buffer.concat([decipher.update(ciphertext), decipher.final()])
 }
 
-/** WS 消息：`type:u8(0=text,1=binary) | iv | ciphertext | tag`。 */
 export function sealWsMessage(keyB64: string, type: number, plaintext: Uint8Array): Uint8Array {
   if (type !== E2EE_WS_TEXT && type !== E2EE_WS_BINARY) throw new Error('invalid WebUI E2EE message type')
   const sealed = seal(keyB64, plaintext)

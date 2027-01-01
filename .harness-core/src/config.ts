@@ -1,4 +1,3 @@
-/** Deployment configuration with official defaults and loopback-only overrides. */
 import {
   clientIdForHarness,
   DEFAULT_REQUEST_TIMEOUT_MS,
@@ -9,7 +8,6 @@ import {
 import { GoofTokenError } from './errors.js'
 
 export interface ConfigOverrides {
-  /** Harness id used for the default OIDC client id; defaults to `dsh`. */
   harness?: string
   issuerUrl?: string
   gatewayUrl?: string
@@ -46,7 +44,6 @@ function readUrl(raw: string | undefined, code: 'issuerUrl' | 'gatewayUrl'): str
   return text.replace(/\/+$/, '')
 }
 
-/** Resolve config from explicit overrides, env vars and official defaults. */
 export function resolveConfig(overrides: ConfigOverrides = {}): import('./types.js').GoofTokenConfig {
   const issuerUrl = readUrl(
     overrides.issuerUrl ?? process.env.GOOFTOKEN_ISSUER,
@@ -75,7 +72,6 @@ export function stateRoot(): string {
   return home ? `${home.replace(/[\\/]+$/, '')}/.gooftoken` : '.gooftoken'
 }
 
-/** Default per-harness state path, overridable through GOOFTOKEN_STATE. */
 export function defaultStatePath(harness: string): string {
   const explicit = process.env.GOOFTOKEN_STATE?.trim()
   if (explicit) return explicit

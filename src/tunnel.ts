@@ -1,7 +1,3 @@
-/**
- * 中继隧道客户端（契约 §3）：单条出站 WSS，子协议 `gt-remote-tunnel.v2`，
- * 指数退避重连（1s..30s 抖动），401 时调用 refreshToken 后重试一次。
- */
 import WebSocket from 'ws'
 
 import type { ClientRequest, IncomingMessage } from 'node:http'
@@ -32,9 +28,7 @@ export interface Tunnel {
   sendBinary(kind: number, streamId: number, payload: Uint8Array, more?: boolean): void
   onText(handler: (frame: TunnelFrame) => void): () => void
   onBinary(handler: (kind: number, streamId: number, payload: Uint8Array, more: boolean) => void): () => void
-  /** 状态变化订阅；连接重新建立时宿主借此重发 hello。 */
   onStatus(handler: (status: TunnelStatus) => void): () => void
-  /** 取消重连并释放全部句柄与监听。 */
   dispose(): void
 }
 
@@ -159,7 +153,6 @@ export function createTunnel(deps: TunnelDeps): Tunnel {
       if (disposed) return
       const text = reason.toString('utf8')
       deps.log.debug(`tunnel 已断开: ${code} ${text}`)
-      // 服务端配额强制的兜底提示：客户端预检查放行但账号已满时才会走到这里。
       if (code === 4403 && text.includes('session quota')) {
         deps.log.warn(`中继以会话配额拒绝隧道（${text}）：请在「若智词元」面板关闭部分共享会话后重试。`)
       }
@@ -299,7 +292,6 @@ export function createTunnel(deps: TunnelDeps): Tunnel {
     socket = null
     if (ws) {
       if (ws.readyState === WebSocket.CONNECTING) {
-        // 正在握手：保留一次性 open/close/error 监听，让 connect() 的 Promise 正常结算。
         ws.on('error', () => undefined)
         ws.terminate()
       } else {

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/** Smoke-check the built Host entry and crypto entry. */
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'

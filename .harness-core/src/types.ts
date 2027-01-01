@@ -1,4 +1,3 @@
-/** Shared state and public service types. */
 
 export interface Logger {
   debug(...args: unknown[]): void
@@ -27,7 +26,6 @@ export interface PendingLogin {
   userCode: string
   authorizationUrl: string
   expiresAt: number
-  /** Polling interval after `slow_down` adjustments. */
   intervalMs: number
   startedAt: number
 }
@@ -129,7 +127,6 @@ export interface HarnessSetupInput {
   selectedIds: string[]
   defaultModel: string
   search: boolean
-  /** Stable state path; helpers such as get-key/statusline should read the same file. */
   statePath?: string
 }
 
@@ -138,18 +135,11 @@ export interface HarnessSetupResult {
   notes?: string[]
 }
 
-/** A harness adapter only owns config-file writes; all remote work lives in the core. */
 export interface HarnessAdapter {
-  /** Stable id such as `claude-code`; used for the default state directory. */
   readonly id: string
-  /** Human readable harness name. */
   readonly name: string
-  /** Default state file path; adapters may override with an env/config value. */
   statePath?: string
-  /** Write provider/model/search settings. Called after login/provision. */
   setup(input: HarnessSetupInput): Promise<HarnessSetupResult>
-  /** Optional extra cleanup when the user uninstalls the integration. */
   teardown?(): Promise<HarnessSetupResult>
-  /** Optional harness-specific hint printed after setup. */
   nextSteps?(input: HarnessSetupInput): string[]
 }

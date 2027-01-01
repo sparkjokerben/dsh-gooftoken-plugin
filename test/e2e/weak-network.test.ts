@@ -1,7 +1,3 @@
-/**
- * 弱网端到端实测：真实 HTTP 连接 + 真实 fetch / AbortSignal 超时，不 mock fetch。
- * 覆盖连接被重置、响应体中途中止、轮询瞬态失败、刷新网络失败与签发重试。
- */
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -27,9 +23,7 @@ const PROVISION_PATH = '/api/v1/dsh/account/provision'
 type Behavior =
   | { kind: 'json'; status?: number; payload: unknown }
   | { kind: 'html'; status?: number; body: string }
-  /** 收到请求立刻断开连接。 */
   | { kind: 'reset' }
-  /** 先回响应头再写一半响应体，然后断开。 */
   | { kind: 'reset-body' }
 
 interface Script {
@@ -44,7 +38,6 @@ interface FakeServer {
   close(): Promise<void>
 }
 
-/** 本机 OIDC/签发服务：按端点队列注入故障，请求数超过队列时复用最后一项。 */
 async function startServer(script: Script): Promise<FakeServer> {
   const hits = { device: 0, token: 0, provision: 0 }
   const server: Server = createServer((req, res) => {
@@ -204,7 +197,6 @@ describe('弱网端到端（真实连接）', () => {
       const grant = await login.wait()
       expect(grant.accessToken).toBe('at_e2e')
       expect(store.state.grant).toEqual(grant)
-      // 设备码申请重试 1 次；轮询经历 1 次重置后继续跑完。
       expect(server.hits.device).toBe(2)
       expect(server.hits.token).toBe(3)
     } finally {

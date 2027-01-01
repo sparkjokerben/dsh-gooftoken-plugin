@@ -81,7 +81,6 @@ const DEVICE = {
   interval: 5,
 }
 
-/** 按端点路由的 fetch mock：device endpoint 固定返回设备码，token endpoint 按队列返回。 */
 function deviceFetch(
   tokenResponses: Array<{ status?: number; payload: Record<string, unknown> }>,
   deviceResponse: Record<string, unknown> = DEVICE,
@@ -173,7 +172,6 @@ describe('device authorization request', () => {
       oauthError: 'invalid_client',
       status: 401,
     })
-    // 协议拒绝不重试。
     expect(callsOf(fetchMock)).toHaveLength(1)
   })
 
@@ -251,7 +249,6 @@ describe('device code polling', () => {
     await vi.advanceTimersByTimeAsync(5_000)
     await vi.advanceTimersByTimeAsync(5_000)
     expect(tokenRequests(fetchMock)).toHaveLength(2)
-    // slow_down 后间隔从 5s 增加到 10s。
     await vi.advanceTimersByTimeAsync(9_000)
     expect(tokenRequests(fetchMock)).toHaveLength(2)
     await vi.advanceTimersByTimeAsync(1_000)
@@ -275,7 +272,6 @@ describe('device code polling', () => {
 
     await vi.advanceTimersByTimeAsync(5_000)
     expect(tokenCalls).toBe(1)
-    // 瞬态失败后间隔 5s + 1s 退避。
     await vi.advanceTimersByTimeAsync(6_000)
     expect(tokenCalls).toBe(2)
     await vi.advanceTimersByTimeAsync(5_000)

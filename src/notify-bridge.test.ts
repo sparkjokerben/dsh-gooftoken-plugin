@@ -110,7 +110,6 @@ describe('notify bridge', () => {
       title: '远控会话',
       summary: '工具 bash 等待审批',
     })
-    // next() 已经结算：立即撤销投递。
     expect(cancels(harness)).toHaveLength(1)
     expect(cancels(harness)[0]?.eventId).toBe(triggers(harness)[0]?.eventId)
 

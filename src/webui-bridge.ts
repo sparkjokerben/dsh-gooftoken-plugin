@@ -1,8 +1,3 @@
-/**
- * WebUI 远控桥（契约 §3.2、§6）：HTTP/WS 转发到本机 `127.0.0.1:<port>`，
- * 改写 Host/Origin 并附上本机 owner cookie。HTML 注入视口/安全区/URL 归一化
- * 垫片；HTTP path/query、WS 消息与会话列表按共享白名单过滤。
- */
 import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ClientRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 
@@ -39,11 +34,6 @@ import { WEBUI_E2EE_SHIM_JS } from './webui-shim.js'
 export interface WebUiBridge {
   handleText(frame: TunnelFrame): void
   handleBinary(kind: number, streamId: number, payload: Uint8Array, more?: boolean): void
-  /**
-   * 共享集变化时通知已打开的 WebUI：补发 `api-session/added` / `removed` 事件。
-   * 远端 WebUI 只收到共享会话的增量事件，切换共享后必须由宿主补一条，
-   * 否则列表要等用户操作触发整表刷新才会更新。
-   */
   notifySessionShared(sessionId: string, shared: boolean): void
   stopAll(): void
 }
@@ -54,42 +44,22 @@ export interface WebUiBridgeDeps {
   keys: WebUiKeyRegistry
   isSessionShared(sessionId: string): boolean
   allSessionIds(): string[]
-  /**
-   * 宿主当前的会话摘要（与 WebUI `session.list` 同形）。共享会话时用它补发
-   * `api-session/added`，避免使用创建时刻的旧摘要（缺标题/运行状态）。
-   * 服务不可用时返回 null，桥会退回创建时缓存的事件参数。
-   */
   sessionSummary?(sessionId: string): Promise<unknown | null>
-  /**
-   * 远端首发消息前查询账号级共享会话配额。查询失败或未提供时放行，
-   * 由会话桥与会话桥门面继续做最终校验。
-   */
   sessionQuota?(): Promise<SessionQuota | null>
-  /** 会话是否尚未开始使用（空白）。空白会话不计配额，首发时才校验。 */
   sessionBlank?(sessionId: string): Promise<boolean>
 }
 
 export const WEBUI_VIEWPORT_CONTENT = 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover'
-/** JSON 响应缓冲上限；超过后回退为原样流式转发。 */
 export const MAX_JSON_RESPONSE_BYTES = 8 * 1024 * 1024
 
 const SHIM_MARKER = 'data-gt-remote-webui'
-/**
- * 小程序主题跟随垫片：小程序把解析后的主题放进 WebView URL 片段
- * （`#…&gt-theme=light|dark`），这里在 DSH 启动脚本之前把页面的
- * `prefers-color-scheme` 解析成小程序主题。DSH 外观设为「跟随系统」时
- * 解析到小程序主题而非手机系统；用户在 DSH 里显式选浅色/深色不受影响。
- * 无参数或非法值时完全不 patch。异常全部内部吞掉。
- */
 const THEME_SHIM_JS =
   '(function(){' +
   "if(window.__gtMpThemeDone)return;window.__gtMpThemeDone=1;" +
   'var theme=null;' +
-  // 查询串优先：ticket 换 Cookie 的 302 会保留 query，但 WebView 未必保留 fragment。
   'try{var q=String(location.search||"");var parts=(q.charAt(0)==="?"?q.slice(1):q).split("&");var kept=[];' +
   'for(var i=0;i<parts.length;i++){var p=parts[i];if(p==="theme=dark"||p==="theme=light"){theme=p.slice(6);}else if(p){kept.push(p);}}' +
   'if(theme){var nq=kept.length?"?"+kept.join("&"):"";if(nq!==q)history.replaceState(null,"",location.pathname+nq+String(location.hash||""));}}catch(e){}' +
-  // 兼容片段写法：gt-theme 与 E2EE 的 gt= 并列。
   'try{if(!theme){var h=String(location.hash||"");if(h.charAt(0)==="#")h=h.slice(1);var kh=[];var found=null;' +
   'if(h){var hp=h.split("&");for(var j=0;j<hp.length;j++){var e=hp[j];if(e==="gt-theme=dark"||e==="gt-theme=light"){found=e.slice(9);}else if(e){kh.push(e);}}}' +
   'if(found){theme=found;var nh=kh.length?"#"+kh.join("&"):"";if(nh!==String(location.hash||""))history.replaceState(null,"",location.pathname+location.search+nh);}}}catch(e){}' +
@@ -104,12 +74,10 @@ const THEME_SHIM_JS =
   '})();'
 const SHIM_CSS = [
   ':where(html,body,#root){height:100dvh;min-height:100%;-webkit-text-size-adjust:100%;box-sizing:border-box}',
-  // composer 在对话滚动容器内；触摸抖动会被判成滚动而吞掉按钮点击。
   ':where([data-composer-seat]){touch-action:none}',
   ':where(body){padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}',
   '@media (orientation:landscape) and (max-height:520px){:where(body){padding-top:0;padding-bottom:0;padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}}',
 ].join('')
-/** 弹层兜底：老 WebView 不支持 anchor positioning 时，把跑出视口的 menu/dialog 钉回触发元素旁边。 */
 export const POPUP_FALLBACK_JS =
   '(function(){' +
   'if(window.__gtPopupFix)return;window.__gtPopupFix=1;' +
@@ -134,7 +102,6 @@ export const POPUP_FALLBACK_JS =
   'window.addEventListener("resize",fix);' +
   '})();'
 
-/** 可见性自报：小程序 WebView 常驻后台，BFF 据此决定是否抑制订阅消息。 */
 export const VISIBILITY_SHIM_JS =
   '(function(){' +
   'if(window.__gtWvVis)return;window.__gtWvVis=1;' +
@@ -161,11 +128,6 @@ const SHIM_JS =
   POPUP_FALLBACK_JS +
   VISIBILITY_SHIM_JS
 
-/**
- * URL 归一化垫片：读取 BFF 注入的 `<base data-gt-remote-base>`（或从
- * `/dsh/<nodeId>/` 路径推导），把 WebUI 动态拼出的根绝对 URL 改写为 BFF 前缀，
- * 保证 fetch/XHR/WebSocket/EventSource/sendBeacon 等流量都经 BFF 代理。
- */
 const BASE_SHIM_JS =
   "(function(){" +
   "var base=document.querySelector('base[data-gt-remote-base]'),prefix=null;" +
@@ -199,12 +161,10 @@ const SKIP_REQUEST_HEADERS = new Set([
   'transfer-encoding',
   'upgrade',
   'accept-encoding',
-  // WebUI 数据面 E2EE 的标记头只在本机消费，不能泄漏给 dsh。
   'x-gt-webui',
   'x-gt-enc',
 ])
 
-/** 数据面 E2EE：请求头由页面 shim 设置，响应头由本桥设置。 */
 const E2EE_WEBUI_HEADER = 'x-gt-webui'
 const E2EE_FLAG_HEADER = 'x-gt-enc'
 
@@ -231,32 +191,24 @@ interface HttpStreamState {
   retried: boolean
   request?: ClientRequest
   response?: IncomingMessage
-  /** 数据面 E2EE：请求带 x-gt-webui 且 key 有效。 */
   enc: boolean
   webuiId?: string
   key?: string
-  /** 解密后的请求体；加密请求必须等 HTTP_END 后才连上游。 */
   plainBody?: Uint8Array
-  /** 远端首发消息：先缓冲请求体做配额校验，再决定是否转发。 */
   sessionPrompt?: boolean
 }
 
 interface WsStreamState {
   readonly streamId: number
   readonly socket: WebSocket
-  /** 上游路径，用于识别 `/api/remote.mux` 等长连接。 */
   path?: string
-  /** 浏览器在该 WS 上打开 `$events` 流的 streamId，用于向客户端补发事件。 */
   eventsStreamId?: string
-  /** 浏览器在该 WS 上打开 `workspace/follow` 流的 streamId，用于补发工作区分组。 */
   workspaceStreamId?: string
   opened: boolean
   silentClose: boolean
-  /** 数据面 E2EE：WS URL 带 gt_webui 且 key 有效。 */
   enc: boolean
   webuiId?: string
   key?: string
-  /** 浏览器→dsh 方向的 WS 消息分片（单帧 ≤64 KiB）。 */
   pending: Uint8Array[]
   pendingBytes: number
 }
@@ -315,7 +267,6 @@ function isStreamId(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffffffff
 }
 
-/** 只接受 dsh 会话 id 的安全字符集，避免把任意查询串拼进内联脚本。 */
 function safeSessionId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const id = value.trim()
@@ -340,10 +291,6 @@ function isJsonContentType(value: string): boolean {
   return type === 'application/json' || type === 'text/json' || type.endsWith('+json')
 }
 
-/**
- * Node http 只接受 Latin-1 头值；web-view UA 可能含中文（如“微信开发者工具”），
- * 直接透传会抛 ERR_INVALID_CHAR 并让整次代理 502。丢弃非法值。
- */
 const HEADER_VALUE_UNSAFE = /[^\t\x20-\x7e\x80-\xff]/
 
 export function sanitizeHeaderValue(
@@ -355,7 +302,6 @@ export function sanitizeHeaderValue(
   return Array.isArray(values) ? kept : kept[0]
 }
 
-/** 大小写无关地读取隧道帧里的首个请求头值。 */
 function frameHeaderValue(headers: Record<string, string[]> | undefined, name: string): string | undefined {
   if (!headers || typeof headers !== 'object') return undefined
   for (const [key, values] of Object.entries(headers)) {
@@ -371,7 +317,6 @@ interface WsE2eeTarget {
   key: string
 }
 
-/** 从 WS 查询串取出 gt_webui/gt_enc，并返回剥离后的上游查询串。 */
 function stripWsE2eeQuery(query: unknown): { webuiId?: string; rest: string } {
   if (typeof query !== 'string' || query.length === 0) return { rest: '' }
   let params: URLSearchParams
@@ -392,16 +337,12 @@ export interface SessionFilterResult {
   changed: boolean
 }
 
-/** 工作区视图的原始快照；共享会话时按当前共享集合重新过滤后补发。 */
 interface WorkspaceViewSnapshot {
   workspaceId: string
-  /** 原始 sessionIds（含未共享的会话），用于判断补发是否与该会话有关。 */
   sessionIds: string[]
-  /** 原始工作区视图（含 workspaceId / path / title / sessionIds 等）。 */
   workspace: unknown
 }
 
-/** dsh WebUI 的 session id 形态（`session-<...>`）；用于识别按 sessionId 索引的对象键。 */
 const SESSION_ID_KEY = /^session-[A-Za-z0-9._:-]{4,}$/
 
 function sharedBy(
@@ -416,13 +357,6 @@ function sharedBy(
   }
 }
 
-/**
- * 递归过滤会话数据：
- * - 数组元素带 `sessionId`/`id` 且未共享时删除；
- * - `sessionIds` 数组中的非共享字符串删除；
- * - 以非共享 sessionId 为键的对象字段删除；
- * - 不提供 `isShared` 时保留旧的 blocked 集合行为。
- */
 export function filterSessionData(
   value: unknown,
   blocked: ReadonlySet<string>,
@@ -479,7 +413,6 @@ export function filterSessionData(
   return { value, changed: false }
 }
 
-/** 注入视图垫片与 URL 归一化垫片（幂等）；不改动 dsh 的类名、主题变量或插槽。 */
 export function injectWebUiShim(html: string, sessionId?: string): string {
   if (typeof html !== 'string' || html.length === 0 || html.includes(SHIM_MARKER)) return html
   const seed = safeSessionId(sessionId)
@@ -502,15 +435,10 @@ export function injectWebUiShim(html: string, sessionId?: string): string {
   } else {
     output = `${output}\n${shim}`
   }
-  // 主题垫片必须最先执行：在 DSH 启动脚本读取 prefers-color-scheme 之前
-  // 覆盖它，且在 E2EE 垫片清掉 URL 片段之前读到 gt-theme；
-  // URL 归一化垫片紧随其后，数据面 E2EE 垫片再往后。
   const themeShim = `<script ${SHIM_MARKER}="theme">${THEME_SHIM_JS}</script>`
   const baseShim = `<script ${SHIM_MARKER}="base">${BASE_SHIM_JS}</script>`
   const e2eeShim = `<script ${SHIM_MARKER}="e2ee">${WEBUI_E2EE_SHIM_JS}</script>`
   const headScripts = `${themeShim}\n${baseShim}\n${e2eeShim}`
-  // 垫片里的 base shim 需要读取 BFF 注入的 <base>；DSH 的 base 在 <head> 之后，
-  // 所以把垫片插到 base 之后而不是 <head> 之后，否则 querySelector 永远拿不到。
   const baseTag = /<base\b[^>]*>/i.exec(output)
   if (baseTag) {
     const at = baseTag.index + baseTag[0].length
@@ -523,22 +451,13 @@ export function injectWebUiShim(html: string, sessionId?: string): string {
   return output
 }
 
-/**
- * 创建 WebUI 桥；隧道在线期间持续转发 HTTP/WS，并按共享白名单过滤数据面。
- */
 export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBridge {
-  // webServer/connection 由宿主在插件加载之后挂载，必须按需解析而非捕获一次。
   const webServerNow = (): WebServerLike | undefined => serviceOf<WebServerLike>(ctx, 'webServer')
   const connectionNow = (): ConnectionLike | undefined => serviceOf<ConnectionLike>(ctx, 'connection')
   const httpStreams = new Map<number, HttpStreamState>()
   const wsStreams = new Map<number, WsStreamState>()
-  /** 被过滤掉的 api-session/added 摘要：等该会话被共享时补发给远端 WebUI。 */
   const sessionSnapshots = new Map<string, unknown>()
   const MAX_SESSION_SNAPSHOTS = 128
-  /**
-   * 被过滤掉的工作区 upsert（workspace/follow）：会话共享后要把该会话补回
-   * `workspace.sessionIds`，否则远端侧边栏会把它归到「未分组」。
-   */
   const workspaceSnapshots = new Map<string, WorkspaceViewSnapshot>()
   const MAX_WORKSPACE_SNAPSHOTS = 64
   let cookieState: CookieState | null = null
@@ -548,7 +467,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     if (debug) deps.log.info(`webui-bridge: ${parts.join(' ')}`)
   }
 
-  /** 已知但未共享的 sessionId；只用于拒绝/过滤，空集合表示无需处理。 */
   function blockedSessionIds(): Set<string> {
     const blocked = new Set<string>()
     let ids: unknown
@@ -571,7 +489,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     return blocked
   }
 
-  /** 返回命中的非共享 sessionId（用于日志），未命中返回 undefined。 */
   function matchBlockedSession(value: string, blocked: Set<string>): string | undefined {
     if (blocked.size === 0 || !value) return undefined
     for (const id of blocked) if (value.includes(id)) return id
@@ -586,7 +503,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     return undefined
   }
 
-  /** 显式 `?session=` 参数必须指向共享 session（即使该 id 尚未进入 sessions.list()）。 */
   function sessionQueryBlocked(query: unknown): boolean {
     const sessionId = sessionFromQuery(query)
     if (!sessionId) return false
@@ -639,7 +555,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     return seconds
   }
 
-  /** DSH 0.2.2-rc.5 由 connection.authenticatedUrl 签发认证 URL；0.3+ 改由认证插件通过入口 URL 事件贡献。 */
   function authenticatedEntryUrl(base: string): string | undefined {
     const webServer = webServerNow()
     const host = ctx as unknown as {
@@ -669,7 +584,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     return undefined
   }
 
-  /** 优先使用旧版 connection.authenticatedUrl；不存在或不可用时回退新版入口 URL 事件。 */
   function authenticatedUrl(base: string): string | undefined {
     const connection = connectionNow()
     if (typeof connection?.authenticatedUrl === 'function') {
@@ -727,8 +641,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     headers.host = target.host
     headers.origin = target.origin
     headers.cookie = cookie
-    // 首屏 bundle 可达 12MB：静态资源放行 gzip，HTML/API 仍用 identity。
-    // E2EE 响应不能再压缩——shim 解密后会丢掉 content-encoding。
     headers['accept-encoding'] = !encrypted && COMPRESSIBLE_ASSET.test(path) ? 'gzip' : 'identity'
     return headers
   }
@@ -768,7 +680,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     deps.tunnel.sendText({ t: 'http.res', streamId, status, headers, hasBody })
   }
 
-  // 契约 §3.2：单帧负载 ≤ 64 KiB，超出必须切块，否则隧道会丢弃整帧。
   function sendBody(streamId: number, payload: Uint8Array): void {
     for (let offset = 0; offset < payload.byteLength; offset += MAX_BINARY_PAYLOAD_BYTES) {
       const end = Math.min(offset + MAX_BINARY_PAYLOAD_BYTES, payload.byteLength)
@@ -780,7 +691,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     deps.tunnel.sendBinary(BINARY_KIND_HTTP_END, streamId, new Uint8Array(0))
   }
 
-  /** 非共享 session / 失效 WebUI key 的 HTTP 请求：直接回 403，不转发到本机。 */
   function rejectHttp(streamId: number, code = 'DSH_SESSION_NOT_SHARED', message = 'session is not shared'): void {
     const body = Buffer.from(JSON.stringify({ ok: false, error: { code, message } }), 'utf8')
     sendResponseHead(
@@ -797,7 +707,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     sendBodyEnd(streamId)
   }
 
-  /** 把加密请求体缓冲解密；失败返回 false，由调用方中止流。 */
   function decryptHttpBody(state: HttpStreamState): boolean {
     const key = state.key
     if (!key) return false
@@ -856,7 +765,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     if (state.ended) request.end()
   }
 
-  /** JSON 响应缓冲后按共享集合过滤；超过上限时回退为原样流式转发。 */
   function onJsonResponse(state: HttpStreamState, response: IncomingMessage, status: number): void {
     const streamId = state.frame.streamId
     const chunks: Buffer[] = []
@@ -918,7 +826,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     })
   }
 
-  /** 数据面 E2EE 响应：缓冲（≤16 MiB）后过滤 JSON、加密并附 x-gt-enc。 */
   function onEncryptedResponse(state: HttpStreamState, response: IncomingMessage, status: number): void {
     const streamId = state.frame.streamId
     const key = state.key
@@ -946,7 +853,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
       chunks.push(chunk)
       size += chunk.byteLength
       if (size <= MAX_E2EE_RESPONSE_BYTES) return
-      // 超过加密缓冲上限：回退明文流式转发（不带 x-gt-enc）。
       passthrough = true
       debugLog(`http e2ee passthrough ${state.frame.path} bytes=${size}`)
       sendHeadOnce(responseHeaderRecord(response.headers))
@@ -960,7 +866,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
         return
       }
       let body = Buffer.concat(chunks)
-      // 加密不等于放弃会话白名单：JSON 仍先过滤再加密。
       if (isJsonContentType(String(response.headers['content-type'] ?? ''))) {
         try {
           const parsed: unknown = JSON.parse(body.toString('utf8'))
@@ -1002,7 +907,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     })
   }
 
-  /** 明文响应（原有路径），供加密响应在极端情况下回退。 */
   function onPlainResponse(state: HttpStreamState, response: IncomingMessage, status: number): void {
     const streamId = state.frame.streamId
     sendResponseHead(streamId, status, responseHeaderRecord(response.headers), true)
@@ -1032,7 +936,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
       })
       return
     }
-    // key 在请求期间被撤销/过期：回退明文，不附 x-gt-enc。
     if (state.enc && state.webuiId && !deps.keys.lookup(state.webuiId)) {
       state.enc = false
       debugLog(`http e2ee key revoked ${state.frame.path}`)
@@ -1106,7 +1009,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     sessionId?: string
   }
 
-  /** 从首发消息 RPC 的请求体取出 rpcId 与会话 id；格式不符时返回 null，交给宿主处理。 */
   function sessionPromptInfo(state: HttpStreamState): SessionPromptInfo | null {
     let raw: Buffer
     if (state.enc) {
@@ -1130,7 +1032,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     }
   }
 
-  /** 用宿主 WebUI 的 RPC 响应格式拒绝一次远端操作。 */
   function rejectRpc(
     state: HttpStreamState,
     rpcId: string,
@@ -1163,17 +1064,12 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     finishHttp(state.frame.streamId)
   }
 
-  /**
-   * 首次发送前检查配额：空白会话不计入额度，但一旦开始使用就必须放得下。
-   * 配额已满时拒绝首发，避免 state.sync 被 BFF 以 4403 关闭隧道。
-   */
   async function guardSessionPrompt(state: HttpStreamState): Promise<void> {
     const info = sessionPromptInfo(state)
     if (!info?.sessionId) {
       void openHttpStream(state)
       return
     }
-    // 非共享会话的请求不在这里改变原有行为，交由宿主处理。
     if (!deps.isSessionShared(info.sessionId)) {
       void openHttpStream(state)
       return
@@ -1225,7 +1121,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     }
     debugLog(`http ${String(frame.method ?? 'GET')} ${String(frame.path ?? '/')}`)
     dropHttp(streamId)
-    // 数据面 E2EE：带 x-gt-webui 的请求必须命中有效 key，否则 403。
     const webuiId = frameHeaderValue(frame.headers, E2EE_WEBUI_HEADER)
     let enc = false
     let key: string | undefined
@@ -1253,8 +1148,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
         : {}),
     }
     httpStreams.set(streamId, state)
-    // 加密请求体必须等 HTTP_END 收集完整密文后才能解密转发；
-    // 远端首发消息还要等请求体到齐后判断配额。
     if (enc && frame.hasBody) return
     if (state.sessionPrompt && frame.hasBody) return
     void openHttpStream(state)
@@ -1282,7 +1175,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     return state
   }
 
-  /** 单条消息超过重组上限：通知对端并以 1009 关闭，避免分片无限累积。 */
   function closeWsTooLarge(state: WsStreamState): void {
     state.silentClose = true
     wsStreams.delete(state.streamId)
@@ -1294,7 +1186,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     }
   }
 
-  /** 非共享 session 的 WS 流量：以 1008 关闭并通知浏览器。 */
   function rejectWs(state: WsStreamState, reason: string): void {
     state.silentClose = true
     wsStreams.delete(state.streamId)
@@ -1306,14 +1197,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     }
   }
 
-  /**
-   * 上游 JSON 文本消息按共享集合过滤。
-   *
-   * 返回 `undefined` 原样转发，`string` 为替换文本，`null` 表示整帧丢弃。
-   * 事件帧（`{"type":"emit","args":[...]}`）的参数被整体过滤掉时必须整帧丢弃：
-   * 若只把 `args` 清空转发，DSH 客户端会以 `undefined` 参数回调监听器并抛
-   * `TypeError`（例如 `api-session/added`），进而拖慢会话列表刷新。
-   */
   function filterWsText(text: string): string | null | undefined {
     const trimmed = text.trim()
     if (!trimmed || (trimmed.charAt(0) !== '{' && trimmed.charAt(0) !== '[')) return undefined
@@ -1327,11 +1210,7 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     const blocked = blockedSessionIds()
     const filtered = filterSessionData(parsed, blocked, (id) => deps.isSessionShared(id))
     if (!filtered.changed) return undefined
-    // 工作区 upsert 里的 sessionIds 被过滤后，远端侧边栏会丢会话归属；
-    // 缓存原始帧，等会话共享时把该会话补回所属工作区。
     rememberWorkspaceViews(parsed)
-    // 事件帧形如 {type:"item", value:{type:"emit", event, args}}；
-    // 参数被过滤空时整帧丢弃，并把摘要缓存起来等共享后补发。
     const original = wsEventOf(parsed)
     const kept = wsEventOf(filtered.value)
     if (original && kept && original.args.length > 0 && kept.args.length === 0) {
@@ -1341,7 +1220,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     return JSON.stringify(filtered.value)
   }
 
-  /** 缓存被过滤的会话摘要（上限 128，旧条目先淘汰）。 */
   function rememberSessionSnapshot(summary: unknown): void {
     if (!isRecordLike(summary)) return
     const sessionId = typeof summary.sessionId === 'string' ? summary.sessionId : ''
@@ -1357,7 +1235,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     return typeof value === 'object' && value !== null && !Array.isArray(value)
   }
 
-  /** 从 workspace/follow 的 baseline / upsert item 帧里缓存原始工作区视图。 */
   function rememberWorkspaceViews(value: unknown): void {
     if (!isRecordLike(value)) return
     const frame = value as { type?: unknown; value?: unknown }
@@ -1390,7 +1267,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     }
   }
 
-  /** 会话共享后把它补回所属工作区（补一条 upsert；原视图按当前共享集合重新过滤）。 */
   function replayWorkspaceShared(sessionId: string): void {
     const blocked = blockedSessionIds()
     for (const snapshot of workspaceSnapshots.values()) {
@@ -1404,7 +1280,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     }
   }
 
-  /** 共享时的最新摘要：优先问宿主，取不到再退回事件过滤时缓存的创建摘要。 */
   async function sharedSessionSummary(sessionId: string): Promise<unknown | null> {
     try {
       const summary = await deps.sessionSummary?.(sessionId)
@@ -1423,7 +1298,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     }
   }
 
-  /** 记录浏览器在 WS 上打开的客户端流 id（`$events` / `workspace/follow`）。 */
   function rememberClientStreams(state: WsStreamState, text: string): void {
     const trimmed = text.trim()
     if (trimmed.charAt(0) !== '{') return
@@ -1445,7 +1319,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     }
   }
 
-  /** 以客户端某条流的一条 item 帧把数据补发给远端 WebUI。 */
   function sendStreamItem(state: WsStreamState, streamId: string, value: unknown): void {
     if (state.silentClose) return
     const text = JSON.stringify({ type: 'item', streamId, value })
@@ -1464,7 +1337,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     sendWsPayload(state.streamId, BINARY_KIND_WS_TEXT, payload)
   }
 
-  /** 以客户端 `$events` 流的一条 item 帧把事件补发给远端 WebUI。 */
   function sendClientEvent(state: WsStreamState, value: unknown): void {
     if (!state.eventsStreamId) return
     sendStreamItem(state, state.eventsStreamId, value)
@@ -1486,7 +1358,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
     )
   }
 
-  /** 把一条完整的 WS 消息按隧道单帧上限分片下发。 */
   function sendWsPayload(streamId: number, kind: number, payload: Uint8Array): void {
     for (let offset = 0; offset < payload.byteLength; offset += MAX_BINARY_PAYLOAD_BYTES) {
       const end = Math.min(offset + MAX_BINARY_PAYLOAD_BYTES, payload.byteLength)
@@ -1554,7 +1425,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
       if (!isBinary) {
         const text = Buffer.from(payload).toString('utf8')
         const filtered = filterWsText(text)
-        // null 表示事件参数被过滤空：整帧丢弃，避免客户端以空参数回调崩溃。
         if (filtered === null) {
           debugLog(`ws frame dropped stream=${streamId}`)
           return
@@ -1576,7 +1446,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
         sendWsPayload(streamId, BINARY_KIND_WS_BINARY, sealed)
         return
       }
-      // WS 帧即完整消息，隧道单帧 ≤64 KiB：大消息按 flags 分片，接收端重组。
       if (payload.byteLength > MAX_WS_MESSAGE_BYTES) {
         closeWsTooLarge(state)
         return
@@ -1696,12 +1565,9 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
         }
         return
       }
-      // 先把会话补回所属工作区，再补 added；侧边栏才不会落到「未分组」。
       replayWorkspaceShared(id)
-      // 共享时刻的标题/运行状态可能已变化：异步取宿主最新摘要后再下发。
       void sharedSessionSummary(id)
         .then((summary) => {
-          // 取摘要期间可能又被取消共享，此时不再补发 added。
           if (!summary || !isSharedNow(id)) return
           for (const state of wsStreams.values()) {
             if (!state.eventsStreamId) continue
@@ -1754,7 +1620,6 @@ export function createWebUiBridge(ctx: Context, deps: WebUiBridgeDeps): WebUiBri
           return
         }
         if (state.enc && !state.request) {
-          // 加密请求：先解密完整请求体，再连上游。
           if (!decryptHttpBody(state)) {
             abortHttp(streamId, 'REMOTE_WEBUI_DECRYPT_FAILED')
             return

@@ -1,7 +1,3 @@
-/**
- * 登录凭据三态：可用 / 需要重新登录 / 暂时无法确认（网络错误）。
- * 弱网下刷新失败不能被当成掉登录，否则一次超时就会把用户踢回登录流程。
- */
 import type { CredentialStore, Grant } from './credentials.js'
 
 export type GrantState =
@@ -15,7 +11,6 @@ export interface GrantStateOptions {
   store: Pick<CredentialStore, 'load'>
   refresh: (grant: Grant) => Promise<Grant | null>
   now?: () => number
-  /** 提前多少毫秒视为过期并尝试刷新。 */
   skewMs?: number
 }
 

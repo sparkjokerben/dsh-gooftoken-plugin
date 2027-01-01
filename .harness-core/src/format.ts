@@ -1,4 +1,3 @@
-/** Human-readable text used by CLIs, status lines and simple panels. */
 import { GOOFTOKEN_SEARCH_MODEL } from './constants.js'
 import { groupModels, modelOptionLabel, type GatewayModel } from './models.js'
 import type { SearchResponse } from './search.js'
@@ -142,7 +141,6 @@ export function formatSearchResults(response: SearchResponse): string {
   return lines.join('\n')
 }
 
-/** Compact one-line quota summary for status bars / status lines. */
 export function compactStatusLine(usage: GatewayUsage | undefined, account?: AccountRecord): string {
   if (!usage) {
     return account?.tierName ? `GoofToken ${account.tierName}` : 'GoofToken'

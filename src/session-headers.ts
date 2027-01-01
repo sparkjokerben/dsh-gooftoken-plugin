@@ -1,11 +1,9 @@
-/** 让 GoofToken provider 的推理请求向上游携带稳定的 DSH 会话标识。 */
 import type { Context } from '@deepseek-ai/cordis'
 
 import type { ModelProtocol } from './config.js'
 import { GOOFTOKEN_LEGACY_PROVIDER_ID } from './constants.js'
 import { GOOFTOKEN_PROVIDER_ROUTES } from './setup.js'
 
-/** 各协议写入的会话请求头，对齐 GoofToken 网关解析与 pi-ai 原生约定。 */
 export const SESSION_HEADERS_BY_PROTOCOL: Readonly<Record<ModelProtocol, readonly string[]>> = {
   'anthropic-messages': ['x-claude-code-session-id', 'x-session-affinity'],
   'openai-completions': ['session_id', 'x-client-request-id', 'x-session-affinity'],
@@ -28,7 +26,6 @@ function sessionHeadersForProvider(provider: string): readonly string[] | undefi
   return provider === GOOFTOKEN_LEGACY_PROVIDER_ID ? ['x-session-id'] : undefined
 }
 
-/** 按 provider 所属协议写入当前会话 id；其他 provider 或缺少会话 id 时不改动。 */
 export function applySessionHeaders(request: SessionHeaderRequest | undefined, headers: HeaderWriter): void {
   if (typeof request?.provider !== 'string') return
   const names = sessionHeadersForProvider(request.provider)
@@ -48,7 +45,6 @@ interface LoggerLike {
   warn(message: string): void
 }
 
-/** 注册 pi-ai 请求头 waterfall；宿主缺少事件总线时静默跳过。 */
 export function registerSessionHeaders(ctx: Context, log: LoggerLike): () => void {
   const on = (ctx as unknown as HostContextLike).on
   if (typeof on !== 'function') return () => undefined

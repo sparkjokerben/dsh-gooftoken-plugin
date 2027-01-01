@@ -1,7 +1,3 @@
-/**
- * 手写 UTF-8 与 base64url 编解码。
- * 小程序运行时没有 Buffer/atob/btoa/TextEncoder，全部转换在此实现。
- */
 
 const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 

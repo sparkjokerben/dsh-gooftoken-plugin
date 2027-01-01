@@ -1,4 +1,3 @@
-/** GoofToken account identity helpers. */
 import { USERINFO_PATH } from './constants.js'
 import type { Grant } from './types.js'
 
@@ -18,7 +17,6 @@ function readString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
-/** Read OIDC userinfo claims for a grant. */
 export async function fetchUserInfo(
   grant: Grant,
   options: { fetch?: typeof fetch; timeoutMs?: number } = {},

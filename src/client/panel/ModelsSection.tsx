@@ -1,4 +1,3 @@
-/** Models section: load the gateway catalog and write selected callable ids into DSH. */
 import * as React from 'react'
 
 import { gradeOptionLabel, groupModels, type GatewayModel } from '../../models.js'

@@ -1,7 +1,3 @@
-/**
- * OIDC 原生客户端（RFC 8628 设备授权 + 轮询 token，契约 §6.1）：
- * 协议请求由共享核心完成；这里保留 DSH 登录时序、取消与单飞刷新语义。
- */
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   DEFAULT_SCOPES,
@@ -46,11 +42,8 @@ export class OidcError extends Error {
 }
 
 export interface OidcLogin {
-  /** 授权页（含 user_code 预填），由客户端或宿主打开。 */
   readonly authorizationUrl: string
-  /** 用户在授权页确认的短码。 */
   readonly userCode: string
-  /** 设备码过期时间（epoch ms）。 */
   readonly expiresAt: number
   wait(): Promise<Grant>
   cancel(reason?: string): void
@@ -68,21 +61,16 @@ export interface OidcDeps {
   config: ResolvedConfig
   store: CredentialStore
   log: Logger
-  /** 凭据记录中的部署域名。 */
   domain: string
-  /** 登录成功后写入 Grant 的设备节点 id。 */
   nodeId(): Promise<string>
   fetch?: typeof fetch
   now?: () => number
-  /** 单次 HTTP 请求超时；默认 15 秒。 */
   requestTimeoutMs?: number
-  /** 重试等待；测试可注入立即返回。 */
   sleep?: (ms: number) => Promise<void>
 }
 
 const SLOW_DOWN_INCREMENT_SECONDS = 5
 const DEVICE_AUTHORIZATION_BACKOFF_MS = [300, 1_000]
-/** 轮询连续瞬态失败上限：超过才终结，避免一次丢包就判死。 */
 const MAX_TRANSIENT_FAILURES = 8
 const TRANSIENT_BACKOFF_STEP_MS = 1_000
 const TRANSIENT_BACKOFF_CAP_MS = 15_000
@@ -157,7 +145,6 @@ export function createOidcClient(deps: OidcDeps): OidcClient {
     }
   }
 
-  /** 设备码申请可安全重试：失败时还没有拿到任何码，不会留下悬空授权。 */
   async function requestDeviceWithRetry(): Promise<DeviceAuthorization> {
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -190,7 +177,6 @@ export function createOidcClient(deps: OidcDeps): OidcClient {
       resolveWait = resolve
       rejectWait = reject
     })
-    // 无头场景下可能没人 await；保留拒绝语义但不产生未处理拒绝。
     void waiting.catch(() => undefined)
 
     function clearTimer(): void {
@@ -275,7 +261,6 @@ export function createOidcClient(deps: OidcDeps): OidcClient {
       if (!settled) schedule(nextDelay())
     }
 
-    /** 瞬态失败按次数小幅退避，正常轮询仍用协议间隔。 */
     function nextDelay(): number {
       if (transientFailures === 0) return intervalMs
       return Math.min(intervalMs + transientFailures * TRANSIENT_BACKOFF_STEP_MS, TRANSIENT_BACKOFF_CAP_MS)
@@ -297,7 +282,6 @@ export function createOidcClient(deps: OidcDeps): OidcClient {
   }
 
   async function doRefresh(grant: Grant): Promise<Grant | null> {
-    // deps.nodeId() 可能写凭据记录，必须在进入记录锁前求值，避免嵌套 modifyRecord 死锁。
     const fallbackNodeId = grant.nodeId || (await deps.nodeId())
     let rotated = false
     const result = await deps.store.updateGrant(async (current) => {

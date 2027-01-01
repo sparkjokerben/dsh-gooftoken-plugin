@@ -1,8 +1,3 @@
-/**
- * 对称 HKDF 棘轮 + ChaCha20-Poly1305（契约 §2.4）。棘轮的作用域是整个宿主：
- * 一对「节点 × 客户端」只维护一条棘轮，与会话无关。发送/接收链各自推进 seq；
- * 接收端缓存至多 256 个跳过消息密钥，回退与越界直接拒绝。
- */
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js'
 import { hkdf } from '@noble/hashes/hkdf.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -190,7 +185,6 @@ export function createRatchet(options: RatchetOptions): RatchetSession {
     const target = advanceChain(chainKey)
     const plaintext = openMessage(target.messageKey, parsed.nonce, aadFor(peerSenderId, parsed.seq), parsed.ct)
 
-    // 认证成功后才提交接收状态，避免伪造帧破坏棘轮。
     recvChainKey = target.nextChainKey
     recvSeq = parsed.seq + 1
     for (const entry of pending) skippedMessageKeys.set(entry.seq, entry.messageKey)

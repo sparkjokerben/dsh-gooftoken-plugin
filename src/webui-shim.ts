@@ -1,12 +1,3 @@
-/**
- * 注入 WebUI 页面的数据面 E2EE 垫片（WebCrypto）。
- *
- * - 从 `#gt=<webuiId>.<key>` 读取密钥，写入 sessionStorage 后用 replaceState 移除片段；
- * - 无密钥或 crypto.subtle 不可用时完全不 patch，回退明文；
- * - fetch：加密请求体并附加 x-gt-webui/x-gt-enc，解密带 x-gt-enc 的响应；
- * - WebSocket：URL 追加 gt_webui/gt_enc，消息按 `type|iv|ct|tag` 加解密；
- * - 所有异常都在垫片内部吞掉，避免影响页面；XHR/EventSource/sendBeacon 保持明文。
- */
 export const WEBUI_E2EE_SHIM_JS = `(function(){
 if(window.__gtWebuiE2ee)return;
 window.__gtWebuiE2ee=1;

@@ -1,16 +1,8 @@
-/**
- * WebUI 数据面 E2EE 的临时密钥登记表。E2EE 的作用域是整个宿主：
- * 小程序经宿主级棘轮申请，宿主只保存在内存；TTL 到期、退出登录/插件卸载
- * 或显式释放后，后续 HTTP/WS 请求立即失效。会话可见性由共享白名单
- * 在代理层单独约束，key 本身不绑定 session。
- */
 import { randomBytes } from 'node:crypto'
 
 export interface WebUiKeyEntry {
-  /** 16 字节随机标识（base64url），随 `#gt=<id>.<key>` 片段传给页面。 */
   webuiId: string
   clientId: string
-  /** 32 字节 AES-256-GCM 密钥（base64url）。 */
   key: string
   createdAt: number
   expiresAt: number
@@ -24,12 +16,9 @@ export interface WebUiKeyRegistryOptions {
 }
 
 export interface WebUiKeyRegistry {
-  /** 达到容量上限时返回 null（E2EE 桥据此回复 KEY_STORE_FULL）。 */
   issue(clientId: string): WebUiKeyEntry | null
-  /** 过期密钥按不存在处理。 */
   lookup(webuiId: string): WebUiKeyEntry | undefined
   revoke(webuiId: string): boolean
-  /** 清理某个客户端的全部密钥，用于重置客户端或停止远控。 */
   revokeClient(clientId: string): number
   revokeAll(): void
   dispose(): void
@@ -71,8 +60,6 @@ export function createWebUiKeyRegistry(options: WebUiKeyRegistryOptions = {}): W
       if (typeof clientId !== 'string' || !clientId) return null
       const at = now()
       prune(at)
-      // 宿主级密钥对同一客户端幂等：重复打开 WebUI 复用同一把 key，
-      // 避免小程序反复进入页面耗尽密钥表。
       for (const entry of entries.values()) {
         if (entry.clientId === clientId) return entry
       }

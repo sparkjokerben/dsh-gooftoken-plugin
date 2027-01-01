@@ -1,9 +1,3 @@
-/**
- * WebUI 控制路由（契约 §6.1）：在 `ctx.webServer` 注册
- * `POST /api/dsh-gooftoken-plugin/control`（exact）。由 WebServer 准入 owner
- * Peer（旧版 Host 回退 `connection.admit`），再处理面板所需的 status、session.toggle、e2ee.*、host.name/host.prefs，
- * 以及 account.*（登录/退出/网关额度/模型预览与应用）；无 webServer 时静默跳过。
- */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -36,12 +30,9 @@ const PREF_KEYS = ['remoteEnabled', 'autoShare', 'notifyOnTurnEnd', 'notifyOnApp
 
 export interface ControlRouteDeps {
   runtime: { session: SessionBridge; e2ee: E2eeBridge }
-  /** 面板控制器；提供账号、额度、宿主开关与文本结果。 */
   controller?: GoofTokenController
   log: Logger
-  /** 当前是否持有登录凭据；面板据此显示登录或退出。 */
   loggedIn?: () => boolean | Promise<boolean>
-  /** 状态变化后同步隧道（开启/关闭远控需要建立或断开中继连接）。 */
   onChanged?: () => void
 }
 
@@ -111,7 +102,6 @@ function writeJson(res: ServerResponse, status: number, payload: unknown, extra:
   }
 }
 
-/** 把命令控制器的文本结果包装成控制路由响应。 */
 function writeCommandResult(res: ServerResponse, result: RemoteCommandResult): void {
   if (result.kind === 'error') {
     writeJson(res, 200, {
@@ -452,7 +442,6 @@ async function handleRequest(
       const ids = Array.isArray(body.ids)
         ? body.ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map(id => id.trim())
         : []
-      // 缺省都配置，兼容旧客户端。
       const models = body.models !== false
       const search = body.search !== false
       if (!models && !search) {
@@ -485,9 +474,6 @@ async function handleRequest(
   }
 }
 
-/**
- * 注册控制路由；返回注销函数。没有 webServer 时返回空操作。
- */
 export function registerControlRoute(ctx: Context, deps: ControlRouteDeps): () => void {
   const webServer = serviceOf<WebServerLike>(ctx, 'webServer')
   if (!webServer?.register) {

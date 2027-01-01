@@ -1,4 +1,3 @@
-/** Quota section: subscription allowance and pay-as-you-go balance from the gateway. */
 import * as React from 'react'
 
 import { errorText, postAction, type AccountState, type GatewayUsage } from '../control.js'

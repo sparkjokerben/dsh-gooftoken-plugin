@@ -1,4 +1,3 @@
-/** Panel-facing client for the Host control route (`api/dsh-gooftoken-plugin/control`). */
 import type { GatewayModel } from '../models.js'
 import type { GatewayUsage } from '../usage.js'
 
@@ -121,7 +120,6 @@ export async function postAction(body: Record<string, unknown>): Promise<Control
   return response
 }
 
-/** Notify same-page surfaces (pairing overlay and panel) to re-read the control route. */
 export function emitControlChanged(): void {
   const target = globalThis as unknown as {
     CustomEvent?: new (type: string) => unknown
@@ -165,7 +163,6 @@ export function openExternal(url: string): void {
   }
 }
 
-/** True when the page is served through the relay (`/dsh/<nodeId>/`), i.e. the phone WebUI. */
 export function servedThroughRelay(): boolean {
   const location = (globalThis as { location?: { pathname?: string } }).location
   return typeof location?.pathname === 'string' && location.pathname.startsWith('/dsh/')

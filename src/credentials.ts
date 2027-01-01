@@ -1,7 +1,3 @@
-/**
- * Durable plugin state (OIDC grant, E2EE identity, TOFU pins, account/config
- * status) stored in the host credential record `dsh-gooftoken-plugin/state`.
- */
 import type { Context } from '@deepseek-ai/cordis'
 
 import type { Logger } from './config.js'
@@ -25,12 +21,9 @@ export interface DeviceIdentity {
   privateKeys: DevicePrivateKeys
 }
 
-/** Durable account and one-click setup status. */
 export interface AccountRecord {
   userId?: number
-  /** OIDC subject, shown in the account panel. */
   sub?: string
-  /** Avatar URL from the OIDC userinfo claims. */
   picture?: string
   email?: string
   name?: string
@@ -46,11 +39,8 @@ export interface AccountRecord {
   configuredAt?: number
 }
 
-/** Host-level switches owned by the sidebar panel rather than the bundle config. */
 export interface HostPrefs {
-  /** Master switch: off disconnects the relay tunnel and refuses new shares. */
   remoteEnabled: boolean
-  /** Share sessions created while the plugin is loaded. */
   autoShare: boolean
   notifyOnTurnEnd: boolean
   notifyOnApproval: boolean
@@ -59,7 +49,6 @@ export interface HostPrefs {
 export interface PersistedState {
   grant?: Grant
   identity?: DeviceIdentity
-  /** User-defined host display name; empty uses the configured default. */
   nodeName?: string
   pins: Record<string, string>
   account?: AccountRecord
@@ -69,10 +58,6 @@ export interface PersistedState {
 export interface CredentialStore {
   load(): Promise<PersistedState>
   saveGrant(grant: Grant): Promise<void>
-  /**
-   * 在凭据记录锁内读-改-写 grant：返回新 grant 表示替换，null 表示清除 grant（保留其他字段），
-   * undefined 表示不改动记录。返回操作完成后记录中的 grant。
-   */
   updateGrant(mutate: (current: Grant | undefined) => Promise<Grant | null | undefined>): Promise<Grant | undefined>
   saveIdentity(identity: DeviceIdentity): Promise<void>
   saveNodeName(nodeName: string | undefined): Promise<void>
@@ -108,10 +93,6 @@ function clone<T>(value: T): T {
   return structuredClone(value)
 }
 
-/**
- * The host credentials service rejects `undefined` anywhere in a payload.
- * PersistedState carries optional fields, so strip them before writing.
- */
 function toJsonValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((entry) => toJsonValue(entry))
   if (value !== null && typeof value === 'object') {
@@ -213,7 +194,6 @@ function parseAccount(value: unknown): AccountRecord | undefined {
   if (source !== undefined && source !== 'auto' && source !== 'manual') {
     throw corrupt('credential field account.keySource must be "auto" or "manual"')
   }
-  // 旧记录用 searchModel 表示已配置过搜索。
   const legacySearch = typeof value.searchModel === 'string' && value.searchModel.trim() ? true : undefined
   return {
     userId: readOptionalNumber(value.userId, 'account.userId'),
@@ -291,7 +271,6 @@ function asProvider(value: unknown): CredentialProviderLike | undefined {
   return undefined
 }
 
-/** Read/write the plugin's durable record through the host credentials service. */
 export function createCredentialStore(ctx: Context, log: Logger): CredentialStore {
   let provider: CredentialProviderLike | undefined
   try {

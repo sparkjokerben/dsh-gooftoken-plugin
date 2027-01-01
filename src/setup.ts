@@ -1,4 +1,3 @@
-/** User-driven model selection and DSH configuration writes. */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Logger, ModelProtocol, ResolvedConfig } from './config.js'
 import {
@@ -19,20 +18,16 @@ import type { AccountRecord, CredentialStore } from './credentials.js'
 export interface ModelSelection {
   ids: string[]
   defaultModel: string
-  /** True when no interactive answerer was available and a default set was chosen. */
   fallback: boolean
 }
 
-/** 本次要写入的目标；两项独立，可只选其一。 */
 export interface SetupTargets {
   models: boolean
   search: boolean
 }
 
 export interface SetupReport {
-  /** 默认模型所在的 provider；未配置模型时为空。 */
   defaultProviderId?: string
-  /** 本次写入的 provider，按协议顺序。 */
   providerIds: string[]
   targets: SetupTargets
   modelsConfigured: boolean
@@ -63,12 +58,10 @@ export class SetupError extends Error {
   }
 }
 
-/** 一个网关协议对应一个 DSH provider。 */
 export interface ProviderRoute {
   id: string
   displayName: string
   api: ModelProtocol
-  /** baseURL 版本段；anthropic SDK 自带 /v1，Gemini SDK 要求 baseURL 已含版本。 */
   apiPath: string
 }
 
@@ -99,13 +92,11 @@ const PROVIDER_ROUTES: Record<ModelProtocol, ProviderRoute> = {
   },
 }
 
-/** 全部协议 provider，按 anthropic / chat / response / gemini 顺序。 */
 export const GOOFTOKEN_PROVIDER_ROUTES: readonly ProviderRoute[] = Object.values(PROVIDER_ROUTES)
 
 interface SettingsDescriptorLike {
   ns: string
   revision: number
-  /** Effective form value; secret fields are redacted when requested. */
   value?: unknown
 }
 
@@ -142,7 +133,6 @@ function serviceOf<T>(ctx: Context, name: string): T | undefined {
   }
 }
 
-/** 读取当前各协议 provider 里的调用 ID，供目录弹层回显已选模型。 */
 export function currentModelIds(ctx: Context): string[] {
   const settings = serviceOf<SettingsLike>(ctx, 'settings')
   if (!settings?.describe) return []
@@ -171,7 +161,6 @@ function preferredGrade(group: ModelGroup): number {
   return group.grades.includes(2) ? 2 : group.grades.find(grade => grade > 0) ?? 0
 }
 
-/** 默认选择：每个 base model 取一个推荐档位（优先 2），用于无 Web 界面的场景。 */
 export function defaultModelSelection(models: readonly GatewayModel[], config: ResolvedConfig): ModelSelection {
   const groups = groupModels(models)
   const ids = groups.flatMap(group => {
@@ -184,7 +173,6 @@ export function defaultModelSelection(models: readonly GatewayModel[], config: R
   return { ids, defaultModel, fallback: true }
 }
 
-/** 按客户端提交的调用 ID 构造选择；有未知 ID 时返回 null。 */
 export function selectionFromIds(
   models: readonly GatewayModel[],
   ids: readonly string[],
@@ -217,9 +205,6 @@ function stringList(value: unknown): string[] {
     .filter(Boolean)
 }
 
-/**
- * 目录能力 → DSH 的输入模态声明；目录没有明确结论时返回 undefined，保留宿主目录判断。
- */
 export function modelInput(
   model: Pick<GatewayModel, 'capabilities' | 'modalities'>,
 ): Array<'text' | 'image'> | undefined {
@@ -238,19 +223,16 @@ export function modelInput(
   return undefined
 }
 
-/** 图片模型不提供思考档位；需先于厂商前缀判断。 */
 function isImageBaseModel(base: string): boolean {
   return base.startsWith('gpt-image-') || base.startsWith('grok-imagine-image') || base.endsWith('-image')
 }
 
 interface ModelFamily {
   prefixes: readonly string[]
-  /** 思考档位；同时作为协议归属的硬编码依据。 */
   reasoning: readonly string[]
   protocol: ModelProtocol
 }
 
-/** baseModel 前缀 → 思考档位与协议归属，顺序即优先顺序。 */
 const MODEL_FAMILIES: readonly ModelFamily[] = [
   {
     prefixes: ['claude'],
@@ -299,7 +281,6 @@ const MODEL_FAMILIES: readonly ModelFamily[] = [
   },
 ]
 
-/** 未知模型的思考档位回退，与 Chat Completions 的默认能力对齐。 */
 const FALLBACK_REASONING: readonly string[] = ['low', 'medium', 'high', 'xhigh', 'max']
 
 function modelFamily(baseModel: string): ModelFamily | undefined {
@@ -307,10 +288,6 @@ function modelFamily(baseModel: string): ModelFamily | undefined {
   return MODEL_FAMILIES.find(family => family.prefixes.some(prefix => base.startsWith(prefix)))
 }
 
-/**
- * baseModel → DSH 的推理档位声明。
- * 图片模型返回 false 以去掉档位菜单；未知模型按 Chat Completions 档位回退。
- */
 export function modelReasoningEfforts(
   model: Pick<GatewayModel, 'baseModel'>,
 ): false | Record<string, string | null> {
@@ -322,10 +299,6 @@ export function modelReasoningEfforts(
   return efforts
 }
 
-/**
- * baseModel → 网关协议，据此写入对应 provider。
- * 未知模型回退到 Chat Completions（网关兼容面最广）。
- */
 export function modelProtocol(model: Pick<GatewayModel, 'baseModel'>): ModelProtocol {
   return modelFamily(model.baseModel)?.protocol ?? 'openai-completions'
 }
@@ -369,7 +342,6 @@ export interface ApplySetupInput {
   key: string
   models: readonly GatewayModel[]
   targets: SetupTargets
-  /** 只在配置模型时需要；仅配置搜索时可为空。 */
   selection?: ModelSelection
   account: AccountRecord
   store: CredentialStore
@@ -385,7 +357,6 @@ function modelProfile(model: GatewayModel): Record<string, unknown> {
   return profile
 }
 
-/** 写入所选目标（模型和/或搜索）；两项彼此独立，单项失败不阻断另一项。 */
 export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logger): Promise<SetupReport> {
   if (!input.targets.models && !input.targets.search) {
     throw new SetupError('SETUP_NOTHING_SELECTED', '至少选择一项配置（模型或网页搜索）。')
@@ -442,7 +413,6 @@ export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logg
           },
         }
       })
-      // 旧版把所有模型写进单个 provider，拆分后清理掉，避免重复且协议错误。
       ops.push({ op: 'unset', path: ['providers', GOOFTOKEN_LEGACY_PROVIDER_ID] })
       await writeSettings(settings, 'llm-pi-ai', ops)
 
@@ -495,7 +465,6 @@ export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logg
     }
   }
 
-  // 请求了配置但两项都没成功：抛出原始错误。
   if (!modelsConfigured && !searchConfigured) throw modelsError ?? searchError
 
   const current = await input.store.load()

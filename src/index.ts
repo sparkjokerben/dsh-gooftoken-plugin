@@ -1,8 +1,3 @@
-/**
- * 插件入口与 Host 核心组装（契约 §6.1）：配置解析、凭据、OIDC、隧道、
- * 会话共享桥 / 宿主级 E2EE 桥 / WebUI 桥 / 控制路由的接线，以及供
- * 「若智词元」侧栏面板读取的宿主状态与开关。
- */
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 
@@ -72,7 +67,6 @@ const PLUGIN_VERSION = readPluginVersion()
 
 type ResumeAction = { kind: 'session'; sessionId: string }
 
-/** 兼容不同 cordis 版本的 ctx.on 签名（与 notify-bridge 一致）。 */
 interface HostContextLike {
   on?(
     name: string,
@@ -93,10 +87,8 @@ function messageOf(value: unknown): string {
   return value instanceof Error ? value.message : String(value)
 }
 
-/** 有 TTY 且非 SSH/CI 时直接用系统默认浏览器打开设备授权页。 */
 function openExternalUrl(url: string): void {
   const platform = process.platform
-  // Never route a URL through `cmd /c start`: a query string containing `&` is a shell separator.
   const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'rundll32' : 'xdg-open'
   const args = platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url]
   try {
@@ -120,7 +112,6 @@ function loginInstruction(login: OidcLogin, hasWebUi: boolean): string {
   return lines.join('\n')
 }
 
-/** 把 OIDC 错误码翻成用户能看懂的原因；未知错误保留原文。 */
 function loginFailureMessage(code: string, raw: string): string {
   switch (code) {
     case 'REMOTE_OIDC_TIMEOUT':
@@ -168,10 +159,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return
   }
   const rng: Rng = systemRng
-  // 会话桥发放、WebUI 桥消费的 WebUI 数据面密钥；仅驻留内存。
   const webuiKeys = createWebUiKeyRegistry()
 
-  // 宿主级开关由侧栏面板维护，持久化在凭据记录里；未写入时沿用 bundle 配置。
   const configuredPrefs: HostPrefs = {
     remoteEnabled: true,
     autoShare: true,
@@ -193,19 +182,15 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   }
   void ensurePrefs()
 
-  // 查询网关额度需要的 DSH Key 与网关地址；只在宿主内存中缓存，不写日志。
   const USAGE_KEY_TTL_MS = 5 * 60_000
   const USAGE_SNAPSHOT_TTL_MS = 30_000
   let usageKeyCache: { key: string; gatewayBaseUrl: string; at: number } | null = null
   let usageSnapshot: { usage: GatewayUsage; at: number } | null = null
 
   let disposed = false
-  /** 退出登录清理期间暂停隧道重连，避免凭据清理前又重新连上。 */
   let loggingOut = false
   const pendingAutoShare = new Set<string>()
-  /** 新建后尚未发送首条消息的共享会话；空白会话不占配额。 */
   const blankSessions = new Set<string>()
-  /** 已经历 turn/start 的会话；用于首发后立即按非空白上报。 */
   const startedSessions = new Set<string>()
   const autoShareSince = Date.now()
   let sessionBridge: SessionBridge | null = null
@@ -215,13 +200,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   let sharedEvents: SharedEventsHub | null = null
   let notifyBridge: NotifyBridge | null = null
   let pendingLogin: OidcLogin | null = null
-  /** 最近一次登录失败原因；供 WebUI 弹层展示，重新发起或登录成功时清空。 */
   let loginError: { code: string; message: string } | null = null
   let pendingAction: ResumeAction | null = null
   let loginStart: Promise<OidcLogin> | null = null
   let announcePromise: Promise<void> | null = null
 
-  // ---- 身份与凭据 -------------------------------------------------------
 
   async function ensureIdentity(): Promise<DeviceIdentity> {
     const state = await store.load()
@@ -264,13 +247,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 宿主在小程序列表里的标题：用户自定义优先，否则用配置里的 nodeName。 */
   async function displayName(): Promise<string> {
     const custom = ((await store.load()).nodeName ?? '').trim()
     return custom || resolved.nodeName
   }
 
-  // ---- 可选服务探测（webServer / connection / approval / questions / presets）
 
   const optionalServices = ['webServer', 'connection', 'approval', 'permissionPresets'].filter(
     (serviceName) => {
@@ -284,7 +265,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   log.debug(`可选服务：${optionalServices.length > 0 ? optionalServices.join(', ') : '无'}`)
   const hasWebUi = optionalServices.includes('webServer') || optionalServices.includes('connection')
 
-  // ---- OIDC / 隧道 ------------------------------------------------------
 
   const oidc: OidcClient = createOidcClient({
     config: resolved,
@@ -308,7 +288,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     log,
   })
 
-  // ---- 状态帧 -----------------------------------------------------------
 
   function listSessions(): unknown[] {
     try {
@@ -320,7 +299,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 工作区归档集合；服务不可用时返回空集合，按未归档处理。 */
   function archivedSessionIds(): Set<string> {
     try {
       const registry = ctx.get('workspaceRegistry') as { archivedSessionIds?: readonly unknown[] } | undefined
@@ -352,7 +330,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return findSessionIn(listSessions(), sessionId)
   }
 
-  /** 会话标题；标题服务不可用或没有标题时返回空串。 */
   function titleOfSession(session: unknown): string {
     try {
       const titles = ctx.get('sessionTitle') as
@@ -366,10 +343,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return ''
   }
 
-  /**
-   * 宿主当前会话摘要：与 WebUI `session.list` 返回的条目同形，供共享时补发
-   * 最新的 `api-session/added`（创建时刻的旧摘要没有标题/运行状态）。
-   */
   async function currentSessionSummary(sessionId: string): Promise<unknown | null> {
     try {
       const controller = ctx.get('sessionController') as
@@ -438,7 +411,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     })
   }
 
-  /** 共享会话是否尚未开始使用；首发前据此决定是否校验配额。 */
   async function isBlankSession(sessionId: string): Promise<boolean> {
     const id = typeof sessionId === 'string' ? sessionId.trim() : ''
     if (!id) return false
@@ -492,7 +464,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       const announce = (async () => {
         await sendHello()
         await sendStateSyncNow()
-        // 重连或登录恢复后补共享。
         autoShareCoordinator?.reconcile()
       })()
       announcePromise = announce
@@ -509,11 +480,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  // ---- 隧道生命周期 -----------------------------------------------------
 
   async function syncTunnel(): Promise<void> {
-    // 登录后隧道即保持在线，0 个共享会话也可被小程序发现并打开 WebUI。
-    // 登录只由 enableSession / 登录恢复触发，这里不自动发起 OIDC 登录。
     if (disposed || loggingOut) {
       tunnel.disconnect()
       return
@@ -528,8 +496,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       tunnel.disconnect()
       return
     }
-    // 网络错误时保持现有连接；离线时交给隧道自身的重连退避，避免每次同步都
-    // 清掉退避立刻重试。
     if (lookup.kind === 'unreachable') {
       log.debug(`刷新登录状态失败，保持当前隧道：${messageOf(lookup.error)}`)
       if (tunnel.status !== 'online') return
@@ -554,7 +520,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     void syncTunnel().catch((err: unknown) => log.warn(`同步远控状态失败: ${messageOf(err)}`))
   }
 
-  // ---- 新会话自动共享 ---------------------------------------------------
 
   function onSessionCreated(session: unknown): void {
     try {
@@ -567,7 +532,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 首次 turn/start 后从空白变为已使用；同步给 BFF 以便计入配额。 */
   function onSessionStarted(session: unknown, event: unknown): void {
     try {
       const type = (event as { type?: unknown } | undefined)?.type
@@ -590,7 +554,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       if (typeof rawId !== 'string') return
       const sessionId = rawId.trim()
       if (!sessionId) return
-      // 阻断自动补回，并回滚在途自动加入。
       autoShareCoordinator?.excludeFromAutoShare(sessionId)
       if (!sessionBridge?.isShared(sessionId)) {
         log.debug(`会话已归档，无需取消共享：${sessionId}`)
@@ -610,7 +573,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  // ---- 账号 / 登录 / 一键配置 ------------------------------------------
 
   function setupReportText(report: SetupReport): string {
     const lines: string[] = []
@@ -726,14 +688,9 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return success(setupReportText(report))
   }
 
-  /**
-   * 供 WebUI 弹层读取模型目录；只读，不写入 DSH 配置。
-   * 传 apiKey 时走手动 Key，否则用当前登录账号签发/复用专用 Key。
-   */
   async function setupPreview(apiKey?: string): Promise<SetupPreviewResult> {
     try {
       const catalog = apiKey === undefined ? await loadAutoCatalog() : await loadManualCatalog(apiKey)
-      // 优先回显 DSH 里当前 provider 已写入的调用 ID；目录变化时再退回推荐档位。
       const available = new Set(catalog.models.map(model => model.id))
       const configured = currentModelIds(ctx).filter(id => available.has(id))
       const current = configured.length > 0 ? selectionFromIds(catalog.models, configured, resolved) : null
@@ -757,7 +714,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 应用面板选中的调用 ID；重新拉取目录，防止用过期快照写配置。 */
   async function setupApply(
     ids: readonly string[],
     apiKey?: string,
@@ -794,7 +750,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     if (action === null) log.info('已登录 GoofToken；可在「若智词元」面板配置模型与搜索。')
   }
 
-  /** 登录失败统一记录，供面板登录卡片展示。 */
   function recordLoginFailure(err: unknown): void {
     const code = (err as Partial<OidcError> | undefined)?.code ?? 'REMOTE_OIDC_FAILED'
     if (code === 'REMOTE_OIDC_CANCELLED') {
@@ -819,8 +774,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       })
       .then((login) => {
         pendingLogin = login
-        // WebUI 由客户端的「打开授权页」用 window.open 打开；宿主只在本机 TTY
-        // 场景直接打开，避免无头环境弹不出浏览器。
         if (shouldOpenHostBrowser(hasWebUi, Boolean(process.stdin.isTTY), process.env)) {
           openExternalUrl(login.authorizationUrl)
         }
@@ -868,7 +821,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return loginStart
   }
 
-  // ---- 命令控制器 -------------------------------------------------------
 
   async function enableSession(sessionId: string, enabled: boolean): Promise<RemoteCommandResult> {
     if (!sessionBridge) return failure('会话桥尚未初始化，请稍后重试。')
@@ -914,11 +866,9 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
     autoShareCoordinator?.noteManualToggle(sessionId, true)
     await syncTunnel()
-    // E2EE 与安全码是宿主级概念：客户端首次连接时才进入待批准队列。
     return success('已开启会话远控。手机端首次连接会在宿主 WebUI 弹出配对确认，核对安全码后允许即可。')
   }
 
-  /** 面板读取的账号状态；顺带确认会话仍可用，刷新被拒时本地 grant 已被清理。 */
   async function accountState(): Promise<Record<string, unknown>> {
     let lookup: GrantState
     try {
@@ -963,7 +913,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 取（并缓存）查询网关额度所需的 DSH Key 与网关地址；Key 只驻留宿主内存。 */
   async function usageCredentials(grant: Grant): Promise<{ key: string; gatewayBaseUrl: string }> {
     if (usageKeyCache && Date.now() - usageKeyCache.at < USAGE_KEY_TTL_MS) {
       return { key: usageKeyCache.key, gatewayBaseUrl: usageKeyCache.gatewayBaseUrl }
@@ -977,7 +926,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return { key: usageKeyCache.key, gatewayBaseUrl: usageKeyCache.gatewayBaseUrl }
   }
 
-  /** 网关额度：订阅套餐与按量余额；30 秒内复用快照，避免面板轮询打爆接口。 */
   async function usageState(): Promise<UsageResult> {
     if (usageSnapshot && Date.now() - usageSnapshot.at < USAGE_SNAPSHOT_TTL_MS) {
       return { kind: 'success', usage: usageSnapshot.usage }
@@ -1003,7 +951,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 面板远控区块的会话列表：标题、共享状态与运行状态。包含未载入的持久会话。 */
   async function panelSessions(): Promise<PanelSession[]> {
     let agents: { turnBoundaryOf?: (session: unknown) => { openTurnStartSeq?: unknown } | undefined } | undefined
     try {
@@ -1013,7 +960,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
     const archived = archivedSessionIds()
 
-    // 从 sessionController 获取全量会话（含未载入的持久会话）。
     type ControllerItem = {
       sessionId: string
       origin?: string
@@ -1037,7 +983,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       }
     } catch (err) {
       log.debug(`panelSessions: sessionController.list 失败: ${messageOf(err)}`)
-      // 回退到仅使用已载入的会话。
       controllerItems = listSessions().slice(0, 100).map((session) => {
         const record = session as { id?: unknown; header?: { origin?: unknown } } | undefined
         const id = typeof record?.id === 'string' ? record.id.trim() : ''
@@ -1045,7 +990,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       }).filter(item => item.sessionId)
     }
 
-    // 预建已载入会话索引，用于获取 running 状态与 delegationDepth。
     const loadedSessions = new Map<string, unknown>()
     for (const session of listSessions()) {
       const record = session as { id?: unknown } | undefined
@@ -1057,7 +1001,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     for (const item of controllerItems.slice(0, 100)) {
       const id = item.sessionId.trim()
       if (!id) continue
-      // 子代理会话不进入共享列表。
       if (item.origin === 'subagent') continue
       if (archived.has(id)) continue
 
@@ -1092,7 +1035,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
   }
 
-  /** 合并并持久化宿主开关；远控总开关变化时立即断开或重建隧道。 */
   async function saveHostPrefs(patch: Partial<HostPrefs>): Promise<RemoteCommandResult> {
     await ensurePrefs()
     const next: HostPrefs = { ...hostPrefs }
@@ -1124,7 +1066,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   async function loginCommand(): Promise<RemoteCommandResult> {
     if (pendingLogin) return success(loginInstruction(pendingLogin, hasWebUi))
     const login = await startLogin(null)
-    // WebUI 面板有独立的设备授权 UI，不需要再把指令文本作为 toast 展示。
     return success(hasWebUi ? '' : loginInstruction(login, hasWebUi))
   }
 
@@ -1140,7 +1081,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   async function logoutCommand(): Promise<RemoteCommandResult> {
     usageKeyCache = null
     usageSnapshot = null
-    // 退出过程中暂停隧道重连，避免清理凭据期间又被 state.sync 拉起。
     loggingOut = true
     const state = await store.load()
     pendingLogin?.cancel('logout')
@@ -1154,7 +1094,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     webuiBridge?.stopAll()
     tunnel.disconnect()
     await store.clear()
-    // 宿主开关属于本机设置，退出登录不应把它们重置为默认值。
     try {
       await store.savePrefs(hostPrefs)
     } catch (err) {
@@ -1164,7 +1103,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     return success('已退出登录并清理本机远控凭据。')
   }
 
-  /** 查看或自定义宿主在小程序列表里的标题。 */
   async function renameHost(value?: string): Promise<RemoteCommandResult> {
     if (value === undefined) return success(`当前宿主标题：「${await displayName()}」`)
     const text = value.trim().replace(/\s+/g, ' ')
@@ -1194,13 +1132,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     usage: usageState,
   }
 
-  // ---- 桥接与消息路由 ---------------------------------------------------
 
   sessionBridge = createQuotaGatedSessionBridge(
     createSessionBridge({
       log,
       onStateChanged: requestSync,
-      // 已打开的远端 WebUI 只收到共享会话的增量事件：宿主切换共享后补一条。
       onSharedChanged: (sessionId, shared) => {
         try {
           webuiBridge?.notifySessionShared(sessionId, shared)
@@ -1240,7 +1176,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     keys: webuiKeys,
   })
   notifyBridge = createNotifyBridge(ctx, {
-    // 通知开关由面板维护；getter 让桥在每次事件时读取最新值。
     config: {
       get notifyOnTurnEnd() {
         return hostPrefs.notifyOnTurnEnd
@@ -1258,13 +1193,11 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     tunnel,
     log,
     keys: webuiKeys,
-    // 自动共享在配额往返期间把会话视为共享，避免远端打开新会话时被 403。
     isSessionShared: (sessionId) =>
       sessionBridge!.isShared(sessionId) || pendingAutoShare.has(sessionId),
     allSessionIds: listSessionIds,
     sessionSummary: currentSessionSummary,
     sessionBlank: isBlankSession,
-    // 远端空白会话首发前取一次账号配额：满额时拒绝首发，避免隧道被 BFF 关闭。
     sessionQuota: async () => {
       try {
         return await quotaClient.load()
@@ -1466,6 +1399,5 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   ctx.effect(() => registerSessionHeaders(ctx, log))
 
   log.info(`dsh-gooftoken-plugin 已加载：issuer=${resolved.issuerUrl} relay=${resolved.relayUrl}`)
-  // 已有 grant 的宿主在插件加载后立即上线；0 个共享会话也保持隧道在线。
   void syncTunnel().catch((err: unknown) => log.warn(`启动后同步远控状态失败: ${messageOf(err)}`))
 }

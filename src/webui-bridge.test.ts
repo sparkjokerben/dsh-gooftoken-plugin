@@ -120,7 +120,6 @@ async function createHarness(
       return
     }
     if (url.pathname === '/sessions.json') {
-      // 分两块写出，验证节点侧会先缓冲再过滤。
       const body = JSON.stringify(SESSION_PAYLOAD)
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
       res.write(body.slice(0, 30))
@@ -314,12 +313,9 @@ describe('webui bridge', () => {
     expect(output).toContain(':where([data-composer-seat]){touch-action:none}')
     expect(output).toContain('data-gt-anchor-clone')
     expect(output).toContain('anchor-name')
-    // 克隆锚点用 opacity:0 而不是 visibility:hidden：隐藏元素可能不再参与锚点解析。
     expect(output).toContain('pointer-events:none;opacity:0;anchor-name:')
-    // 弹层兜底：老 WebView 没有 anchor positioning 时把跑出视口的弹层钉回触发元素。
     expect(output).toContain('__gtPopupFix')
     expect(output).toContain('position-anchor')
-    // 可见性自报：BFF 据此决定是否抑制订阅消息。
     expect(output).toContain('__gtWvVis')
     expect(output).toContain('__gt/visibility')
     expect(output).toContain(
@@ -333,7 +329,6 @@ describe('webui bridge', () => {
     expect(output).toMatch(/<style data-gt-remote-webui="1">/)
     expect(output).toMatch(/<script data-gt-remote-webui="1">/)
 
-    // 主题垫片位于 head 最前，URL 归一化垫片紧随其后并覆盖全部网络原语。
     expect(output).toContain('<script data-gt-remote-webui="theme">')
     expect(output).toContain('<script data-gt-remote-webui="base">')
     expect(output).toContain('<script data-gt-remote-webui="e2ee">')
@@ -343,7 +338,6 @@ describe('webui bridge', () => {
     expect(output.indexOf('data-gt-remote-webui="base"')).toBeLessThan(
       output.indexOf('<meta name="viewport"'),
     )
-    // E2EE 垫片紧随 base 垫片，先于 WebUI 应用脚本执行。
     expect(output.indexOf('data-gt-remote-webui="base"')).toBeLessThan(
       output.indexOf('data-gt-remote-webui="e2ee"'),
     )
@@ -361,7 +355,6 @@ describe('webui bridge', () => {
       expect(output).toContain(marker)
     }
 
-    // 幂等：重复应用不再插入第二份垫片。
     expect(injectWebUiShim(output)).toBe(output)
 
     const headless = injectWebUiShim('<div>bare</div>')
@@ -412,7 +405,6 @@ describe('webui bridge', () => {
       return { sandbox, replaced, styles, native }
     }
 
-    // 查询串 theme 优先：小程序深色 + 系统浅色 → 深色，且从 URL 移除该参数。
     {
       const { sandbox, replaced, styles } = runTheme('?ticket=t&session=s1&theme=dark', '', false)
       expect(sandbox.__gtMpTheme).toBe('dark')
@@ -422,21 +414,18 @@ describe('webui bridge', () => {
       expect(replaced).toEqual(['/dsh/node-1/?ticket=t&session=s1'])
       expect(styles.some((css: string) => css.includes('#151517'))).toBe(true)
     }
-    // 只有 theme 参数时移除后不留 `?`。
     {
       const { sandbox, replaced } = runTheme('?theme=light', '', true)
       expect(sandbox.matchMedia('(PREFERS-COLOR-SCHEME: DARK)').matches).toBe(false)
       expect(sandbox.matchMedia('(prefers-color-scheme: light)').matches).toBe(true)
       expect(replaced).toEqual(['/dsh/node-1/'])
     }
-    // 兼容片段写法，且保留 E2EE 的 gt=。
     {
       const { sandbox, replaced, styles } = runTheme('?ticket=t', '#gt=a.b&gt-theme=dark', false)
       expect(sandbox.__gtMpTheme).toBe('dark')
       expect(replaced).toEqual(['/dsh/node-1/?ticket=t#gt=a.b'])
       expect(styles.some((css: string) => css.includes('#151517'))).toBe(true)
     }
-    // 无参数：完全不 patch。
     {
       const { sandbox, native, replaced, styles } = runTheme('?ticket=t', '#gt=a.b', true)
       expect(sandbox.matchMedia).toBe(native)
@@ -444,7 +433,6 @@ describe('webui bridge', () => {
       expect(replaced).toEqual([])
       expect(styles).toEqual([])
     }
-    // 非法值：完全不 patch。
     {
       const { sandbox, native } = runTheme('?theme=blue', '', true)
       expect(sandbox.matchMedia).toBe(native)
@@ -684,7 +672,6 @@ describe('webui bridge', () => {
       result: { ok: false, error: { code: 'REMOTE_QUOTA_EXCEEDED' } },
     })
     expect(parsed.result.error.message).toContain('1 个')
-    // 被拦截的首发没有到达宿主 WebServer。
     expect(harness.state.requests).not.toContain('/api/session/prompt')
   })
 
@@ -849,7 +836,6 @@ describe('webui bridge', () => {
     })
     const queryResponse = await waitForHttp(harness, 22)
     expect(queryResponse).toMatchObject({ status: 403 })
-    // 被拒绝的请求没有到达本机 WebServer。
     expect(harness.state.requests.some((value) => value.includes('secret-2'))).toBe(false)
   })
 
@@ -870,7 +856,6 @@ describe('webui bridge', () => {
     const parsed = JSON.parse(body)
     expect(parsed.sessions).toEqual([{ id: 'shared-1', title: 'shared' }])
     expect(parsed.byId).toEqual({ 'shared-1': { title: 'shared' } })
-    // 字符串值不做递归扫描，只删除会话数组/对象键。
     expect(parsed.selected).toBe('secret-1')
     const headers = (response as unknown as { headers: Record<string, string[]> }).headers
     expect(headers['content-length']).toEqual([String(Buffer.byteLength(body))])
@@ -918,7 +903,6 @@ describe('webui bridge', () => {
       { timeout: 3000 },
     )
 
-    // 未知 streamId 的二进制帧必须被静默丢弃。
     harness.bridge.handleBinary(BINARY_KIND_WS_TEXT, 999, new Uint8Array([9]))
     harness.bridge.handleText({ t: 'http.abort', streamId: 999 })
 
@@ -1000,7 +984,6 @@ describe('webui bridge', () => {
       headers: {},
     })
     await waitForWsOpen(harness, 51)
-    // 浏览器在 mux 上打开 $events 流，插件据此补发事件。
     harness.bridge.handleBinary(
       BINARY_KIND_WS_TEXT,
       51,
@@ -1014,7 +997,6 @@ describe('webui bridge', () => {
       value: { type: 'emit', event: 'api-session/added', args: [{ sessionId: 'secret-1', title: 'secret' }] },
     }
     harness.sockets[0]!.send(JSON.stringify(added))
-    // 参数被过滤空的事件帧整帧丢弃：空参数会让 DSH 客户端监听器崩溃。
     await new Promise((resolve) => setTimeout(resolve, 200))
     const frames = () =>
       framesFor(harness, 51, BINARY_KIND_WS_TEXT)
@@ -1022,7 +1004,6 @@ describe('webui bridge', () => {
         .filter((text) => text.includes('api-session/'))
     expect(frames()).toHaveLength(0)
 
-    // 真实链路里 sessionBridge 先把会话加入共享集合，再回调补发事件。
     harness.state.shared.add('secret-1')
     harness.bridge.notifySessionShared('secret-1', true)
     await vi.waitFor(() => expect(frames()).toHaveLength(1), { timeout: 3000 })
@@ -1144,7 +1125,6 @@ describe('webui bridge', () => {
       headers: {},
     })
     await waitForWsOpen(harness, 56)
-    // 远端浏览器在加密 WS 上打开 $events 流（文本帧加密后为二进制隧道帧）。
     harness.bridge.handleBinary(
       BINARY_KIND_WS_BINARY,
       56,
@@ -1161,7 +1141,6 @@ describe('webui bridge', () => {
       streamId: 'ev-5',
       value: { type: 'emit', event: 'api-session/added', args: [{ sessionId: 'secret-1', title: 'secret' }] },
     }
-    // 上游 socket 是明文；参数被过滤空后整帧丢弃并缓存摘要。
     harness.sockets[0]!.send(JSON.stringify(added))
     await new Promise((resolve) => setTimeout(resolve, 200))
 
@@ -1195,7 +1174,6 @@ describe('webui bridge', () => {
     const harness = await createHarness({ sessionSummary: async () => null })
     harness.bridge.handleText({ t: 'ws.open', streamId: 57, path: '/ws', query: '', headers: {} })
     await waitForWsOpen(harness, 57)
-    // 远端浏览器打开 workspace/follow 流。
     harness.bridge.handleBinary(
       BINARY_KIND_WS_TEXT,
       57,
@@ -1223,7 +1201,6 @@ describe('webui bridge', () => {
         .map((entry) => Buffer.from(entry.payload).toString('utf8'))
         .filter((entry) => entry.includes('"upsert"'))
         .map((entry) => JSON.parse(entry) as { value: { workspace: { sessionIds: string[] } } })
-    // 未共享会话先被过滤掉。
     await vi.waitFor(
       () => {
         expect(upserts()).toHaveLength(1)
@@ -1234,7 +1211,6 @@ describe('webui bridge', () => {
 
     harness.state.shared.add('secret-1')
     harness.bridge.notifySessionShared('secret-1', true)
-    // 共享后补发工作区 upsert，把会话放回对应工作区分组。
     await vi.waitFor(
       () => {
         const frames = upserts()
@@ -1257,7 +1233,6 @@ describe('webui bridge', () => {
       ),
     )
     await vi.waitFor(() => expect(harness.sockets).toHaveLength(1))
-    // WebUI 打开时的基线：workspace.sessionIds 里混有未共享会话，会被过滤。
     harness.sockets[0]!.send(
       JSON.stringify({
         type: 'item',
@@ -1285,7 +1260,6 @@ describe('webui bridge', () => {
         .filter((entry) => entry.includes('"upsert"'))
         .map((entry) => JSON.parse(entry) as { value: { workspace: { sessionIds: string[] } } })
 
-    // 基线先被过滤转发（此时 secret-1 未共享），插件同时缓存了原始工作区视图。
     await vi.waitFor(
       () => {
         const baseline = framesFor(harness, 58, BINARY_KIND_WS_TEXT)

@@ -1,4 +1,3 @@
-/** Web-search section: enable the GoofToken gateway search provider. */
 import * as React from 'react'
 
 import type { AccountState, ControlResponse } from '../control.js'

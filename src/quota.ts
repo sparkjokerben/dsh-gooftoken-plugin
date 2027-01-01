@@ -1,8 +1,3 @@
-/**
- * 账号级共享会话配额（契约 §3）：GET {relay http(s)}/dsh-tunnel/quota，
- * 401 时刷新 access token 重试一次。配额按账号所有在线宿主的共享会话合计。
- * 同时提供会话桥的配额门面：开启共享前检查，查询失败放行（fail-open）。
- */
 import type { Logger, ResolvedConfig } from './config.js'
 import type { CredentialStore, Grant } from './credentials.js'
 import type { SessionBridge } from './session-bridge.js'
@@ -45,7 +40,6 @@ export class QuotaError extends Error {
   }
 }
 
-/** maxSessions<=0 表示不限；已用达到上限即拒绝。 */
 export function quotaExceeded(quota: { maxSessions: number; usedSessions: number }): boolean {
   return quota.maxSessions > 0 && quota.usedSessions >= quota.maxSessions
 }
@@ -182,14 +176,9 @@ export function createQuotaClient(deps: QuotaClientDeps): QuotaClient {
 export interface QuotaGatedSessionBridgeDeps {
   loadQuota(): Promise<SessionQuota>
   log: Logger
-  /** 空白会话尚未开始使用，不占配额；查询失败按已开始处理。 */
   isBlankSession?(sessionId: string): boolean | Promise<boolean>
 }
 
-/**
- * 会话桥配额门面：开启共享前检查账号额度；幂等开启与关闭直接委托，
- * 查询失败只告警并放行（fail-open）。
- */
 export function createQuotaGatedSessionBridge(
   bridge: SessionBridge,
   deps: QuotaGatedSessionBridgeDeps,

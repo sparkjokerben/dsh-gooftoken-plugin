@@ -1,7 +1,3 @@
-/**
- * Web 路由的 owner 准入：DSH 0.3 的 WebServer 完成认证后向 handler 传入 Peer；
- * 旧版 WebServer 不传 Peer，回退到 connection.admit。
- */
 import type { IncomingHttpHeaders } from 'node:http'
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -37,7 +33,6 @@ function serviceOf<T>(ctx: Context, name: string): T | undefined {
   }
 }
 
-/** 已传入 Peer 时直接校验；旧版 Host 才调用 connection.admit。 */
 export function admitOwnerRoute(ctx: Context, headers: IncomingHttpHeaders, peer?: unknown): RouteAdmission {
   if (peer !== undefined) {
     return isOwnerPeer(peer) ? { ok: true } : { ok: false, status: 403, message: OWNER_REQUIRED }
