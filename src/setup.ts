@@ -9,10 +9,12 @@ import {
 } from './constants.js'
 import {
   groupModels,
+  isTextModel,
   pickDefaultModel,
   type GatewayModel,
   type ModelGroup,
 } from './models.js'
+import type { SetupPreview } from './controller.js'
 import type { AccountRecord, CredentialStore } from './credentials.js'
 
 export interface ModelSelection {
@@ -162,14 +164,15 @@ function preferredGrade(group: ModelGroup): number {
 }
 
 export function defaultModelSelection(models: readonly GatewayModel[], config: ResolvedConfig): ModelSelection {
-  const groups = groupModels(models)
+  const textModels = models.filter(isTextModel)
+  const groups = groupModels(textModels)
   const ids = groups.flatMap(group => {
     const grade = preferredGrade(group)
     if (grade === 0) return group.ids.size > 0 ? [[...group.ids.values()][0]!] : []
     const id = group.ids.get(grade)
     return id ? [id] : []
   })
-  const defaultModel = pickDefaultModel(models, ids, config.defaultModel) ?? ids[0] ?? ''
+  const defaultModel = pickDefaultModel(textModels, ids, config.defaultModel) ?? ids[0] ?? ''
   return { ids, defaultModel, fallback: true }
 }
 
@@ -180,11 +183,36 @@ export function selectionFromIds(
 ): ModelSelection | null {
   const wanted = new Set(ids.filter(id => typeof id === 'string' && id.trim()).map(id => id.trim()))
   if (wanted.size === 0) return null
-  const available = new Set(models.map(model => model.id))
+  const textModels = models.filter(isTextModel)
+  const available = new Set(textModels.map(model => model.id))
   if ([...wanted].some(id => !available.has(id))) return null
-  const chosen = models.filter(model => wanted.has(model.id)).map(model => model.id)
-  const defaultModel = pickDefaultModel(models, chosen, config.defaultModel) ?? chosen[0]!
+  const chosen = textModels.filter(model => wanted.has(model.id)).map(model => model.id)
+  const defaultModel = pickDefaultModel(textModels, chosen, config.defaultModel) ?? chosen[0]!
   return { ids: chosen, defaultModel, fallback: false }
+}
+
+export function buildSetupPreview(
+  models: readonly GatewayModel[],
+  configuredIds: readonly string[],
+  config: ResolvedConfig,
+): SetupPreview {
+  const textModels = models.filter(isTextModel)
+  const available = new Set(textModels.map(model => model.id))
+  const configured = configuredIds.filter(id => available.has(id))
+  const current = configured.length > 0 ? selectionFromIds(textModels, configured, config) : null
+  const fallback = defaultModelSelection(textModels, config)
+  return {
+    models: textModels.map(model => ({
+      id: model.id,
+      modelType: model.modelType,
+      baseModel: model.baseModel,
+      grade: model.grade,
+      gradeSuffix: model.gradeSuffix,
+      displayName: model.displayName,
+      vendor: model.vendor,
+    })),
+    defaultIds: current?.ids ?? fallback.ids,
+  }
 }
 
 function modelName(model: GatewayModel): string {
@@ -370,7 +398,9 @@ export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logg
   if (!credentials) throw new SetupError('SETUP_UNAVAILABLE', '当前 DSH 没有 credentials 服务，无法保存 AI API Key。')
 
   const selected = new Set(input.selection?.ids ?? [])
-  const chosen = input.targets.models ? input.models.filter(model => selected.has(model.id)) : []
+  const chosen = input.targets.models
+    ? input.models.filter(model => selected.has(model.id) && isTextModel(model))
+    : []
   if (input.targets.models && chosen.length === 0) {
     throw new SetupError('SETUP_NO_MODELS', '没有匹配到可写入的模型 ID。')
   }
@@ -385,6 +415,7 @@ export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logg
   let modelsError: unknown
   let searchConfigured = false
   let searchError: unknown
+  let defaultModelSwitched = false
 
   if (input.targets.models) {
     try {
@@ -433,6 +464,7 @@ export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logg
         } else {
           try {
             await defaultModel.saveSelection({ provider: defaultRoute.id, model: defaultModelId })
+            defaultModelSwitched = true
           } catch (error) {
             notes.push(`默认模型未切换：${error instanceof Error ? error.message : String(error)}`)
           }
@@ -476,7 +508,7 @@ export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logg
     gatewayBaseUrl: input.gatewayBaseUrl,
     configuredAt: Date.now(),
   }
-  if (input.targets.models && modelsConfigured && !input.keepDefault) {
+  if (defaultModelSwitched) {
     account.providerId = defaultProviderId
     account.model = input.selection!.defaultModel
   }
@@ -489,7 +521,7 @@ export async function applySetup(ctx: Context, input: ApplySetupInput, log: Logg
     targets: input.targets,
     modelsConfigured,
     modelCount,
-    defaultModel: modelsConfigured && !input.keepDefault ? input.selection!.defaultModel : undefined,
+    defaultModel: defaultModelSwitched ? input.selection!.defaultModel : undefined,
     searchConfigured,
     notes,
     fallback: input.selection?.fallback ?? false,

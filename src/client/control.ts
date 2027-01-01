@@ -75,6 +75,7 @@ export interface ControlStatusData {
   clients?: E2eeClient[]
   loggedIn?: boolean
   text?: string
+  warnings?: string[]
   models?: GatewayModel[]
   defaultIds?: string[]
   usage?: GatewayUsage
@@ -146,10 +147,6 @@ export function onControlChanged(listener: () => void): () => void {
 
 export function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
-}
-
-export function resultText(response: ControlResponse, fallback: string): string {
-  return typeof response.data?.text === 'string' && response.data.text.trim() ? response.data.text : fallback
 }
 
 export function openExternal(url: string): void {

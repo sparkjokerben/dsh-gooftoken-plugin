@@ -111,7 +111,12 @@ function writeCommandResult(res: ServerResponse, result: RemoteCommandResult): v
     })
     return
   }
-  writeJson(res, 200, { ok: true, data: { text: result.text } })
+  writeJson(res, 200, {
+    ok: true,
+    data: result.warnings && result.warnings.length > 0
+      ? { text: result.text, warnings: result.warnings }
+      : { text: result.text },
+  })
 }
 
 function requireController(deps: ControlRouteDeps, res: ServerResponse): GoofTokenController | undefined {

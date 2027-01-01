@@ -21,6 +21,10 @@ export interface GatewayModel {
   maxOutputTokens?: number
 }
 
+export function isTextModel(model: Pick<GatewayModel, 'modelType'>): boolean {
+  return model.modelType === undefined || model.modelType === 'text'
+}
+
 export interface ModelGroup {
   baseModel: string
   displayName: string

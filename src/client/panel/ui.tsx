@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 
 export const palette = {
   base: 'var(--dsw-alias-bg-base)',
@@ -26,11 +27,6 @@ export const radius = {
   md: 'var(--dsw-radius-md, 8px)',
   lg: 'var(--dsw-radius-lg, 12px)',
 } as const
-
-export interface NoticeState {
-  tone: 'success' | 'error' | 'plain'
-  text: string
-}
 
 export function Card(props: {
   title: string
@@ -231,40 +227,82 @@ export function Toggle(props: {
   )
 }
 
-export function Notice(props: { notice: NoticeState; onDismiss?: () => void }): React.ReactElement {
-  const color = props.notice.tone === 'error'
-    ? palette.danger
-    : props.notice.tone === 'success' ? palette.success : palette.secondary
+const DEFAULT_TOAST_HOLD_MS = 3000
+const TOAST_FADE_MS = 1000
+
+const TOAST_CSS = [
+  '.dsh-gt-toast {',
+  '  position: fixed;',
+  '  top: 40px;',
+  '  left: 50%;',
+  '  z-index: 1100;',
+  '  pointer-events: none;',
+  '  display: flex;',
+  '  align-items: center;',
+  '  gap: 10px;',
+  '  width: max-content;',
+  '  max-width: min(640px, calc(100vw - 48px));',
+  '  padding: 12px 16px;',
+  '  border-radius: var(--dsw-radius-lg);',
+  '  background: var(--dsw-alias-toast-bg);',
+  '  color: var(--dsw-alias-toast-label);',
+  '  font-size: 14px;',
+  '  line-height: 22px;',
+  '  box-shadow: var(--dsw-shadow-lv3);',
+  '  transform: translateX(-50%);',
+  '  animation: dsh-gt-toast-in 160ms ease-out, dsh-gt-toast-fade 1000ms ease var(--dsh-gt-toast-hold, 3000ms) forwards;',
+  '}',
+  '.dsh-gt-toast-icon { display: grid; place-items: center; flex: none; color: var(--dsw-alias-state-warn-label); }',
+  '.dsh-gt-toast-text { min-width: 0; }',
+  '@keyframes dsh-gt-toast-in {',
+  '  from { opacity: 0; transform: translate(-50%, -6px); }',
+  '  to { opacity: 1; transform: translate(-50%, 0); }',
+  '}',
+  '@keyframes dsh-gt-toast-fade {',
+  '  to { opacity: 0; visibility: hidden; }',
+  '}',
+  '@media (prefers-reduced-motion: reduce) {',
+  '  .dsh-gt-toast { animation: dsh-gt-toast-fade 1000ms ease var(--dsh-gt-toast-hold, 3000ms) forwards; }',
+  '}',
+].join('\n')
+
+function WarningIcon(): React.ReactElement {
+  return React.createElement(
+    'svg',
+    { width: 18, height: 18, viewBox: '0 0 16 16', fill: 'none', strokeWidth: 1, 'aria-hidden': 'true' },
+    React.createElement('path', { vectorEffect: 'non-scaling-stroke', d: 'M8 14.5C11.5899 14.5 14.5 11.5899 14.5 8C14.5 4.41015 11.5899 1.5 8 1.5C4.41015 1.5 1.5 4.41015 1.5 8C1.5 11.5899 4.41015 14.5 8 14.5Z', stroke: 'currentColor' }),
+    React.createElement('path', { vectorEffect: 'non-scaling-stroke', d: 'M8 4.29199V9.79199', stroke: 'currentColor' }),
+    React.createElement('path', { vectorEffect: 'non-scaling-stroke', d: 'M8 10.708V11.708', stroke: 'currentColor' }),
+  )
+}
+
+export function Toast(props: { text: string; holdMs?: number; onDone: () => void }): React.ReactElement | null {
+  const holdMs = props.holdMs ?? DEFAULT_TOAST_HOLD_MS
+  const latestOnDone = React.useRef(props.onDone)
+  React.useLayoutEffect(() => { latestOnDone.current = props.onDone }, [props.onDone])
+  React.useEffect(() => {
+    const timer = setTimeout(() => { latestOnDone.current() }, holdMs + TOAST_FADE_MS)
+    return () => { clearTimeout(timer) }
+  }, [holdMs])
+  const root = (globalThis as { document?: { body?: Parameters<typeof createPortal>[1] } }).document?.body
+  if (!root) return null
+  return createPortal(
+    <>
+      <style>{TOAST_CSS}</style>
+      <div className="dsh-gt-toast" role="alert" style={{ '--dsh-gt-toast-hold': `${holdMs}ms` } as React.CSSProperties}>
+        <span className="dsh-gt-toast-icon" aria-hidden="true"><WarningIcon /></span>
+        <span className="dsh-gt-toast-text">{props.text}</span>
+      </div>
+    </>,
+    root,
+  )
+}
+
+export function ErrorText(props: { children: React.ReactNode }): React.ReactElement {
   return (
-    <div
-      role="status"
-      style={{
-        display: 'flex',
-        alignItems: 'flex-start',
-        justifyContent: 'space-between',
-        gap: 12,
-        padding: '8px 12px',
-        borderRadius: radius.sm,
-        border: `1px solid ${props.notice.tone === 'error' ? palette.danger : palette.borderSoft}`,
-        background: palette.layer2,
-        color,
-        fontSize: 12,
-        lineHeight: '18px',
-        whiteSpace: 'pre-wrap',
-      }}
-    >
-      <span style={{ minWidth: 0 }}>{props.notice.text}</span>
-      {props.onDismiss ? (
-        <button
-          type="button"
-          aria-label="dismiss"
-          onClick={props.onDismiss}
-          style={{ border: 'none', background: 'transparent', color, cursor: 'pointer', font: 'inherit', padding: 0 }}
-        >
-          ×
-        </button>
-      ) : null}
-    </div>
+    <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: palette.danger, whiteSpace: 'pre-wrap' }}>
+      {props.children}
+    </p>
   )
 }
 

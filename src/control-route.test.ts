@@ -480,6 +480,25 @@ describe('control route', () => {
     expect(noTargets.statusCode).toBe(400)
   })
 
+  it('passes non-fatal setup warnings through the control response', async () => {
+    const harness = setup()
+    harness.controller.setupApply.mockResolvedValueOnce({
+      kind: 'success',
+      text: '',
+      warnings: ['注意：默认模型未切换。'],
+    })
+    const response = createResponse()
+    await run(
+      harness.routes[0],
+      createRequest('POST', CONTROL_ROUTE_PATH, { action: 'account.setup.apply', ids: ['m1'] }),
+      response,
+    )
+    expect(jsonOf(response)).toMatchObject({
+      ok: true,
+      data: { text: '', warnings: ['注意：默认模型未切换。'] },
+    })
+  })
+
   it('rejects unknown actions and unsupported methods', async () => {
     const harness = setup()
     const unknown = createResponse()

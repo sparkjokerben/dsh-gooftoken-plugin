@@ -3,13 +3,13 @@ import * as React from 'react'
 import type { AccountState, ControlResponse } from '../control.js'
 import { formatTime, openExternal } from '../control.js'
 import type { PanelKey } from './locales.js'
-import { Button, Card, ConfirmButton, Hint, MetaGrid, Notice, Pill, Row, palette } from './ui.js'
+import { Button, Card, ConfirmButton, ErrorText, Hint, MetaGrid, Pill, Row, palette } from './ui.js'
 
 export interface AccountSectionProps {
   t: (key: PanelKey, values?: Record<string, string | number>) => string
   account?: AccountState
   busy: boolean
-  run: (body: Record<string, unknown>, successText?: string) => Promise<ControlResponse | undefined>
+  run: (body: Record<string, unknown>) => Promise<ControlResponse | undefined>
 }
 
 function LoginCode(props: {
@@ -189,7 +189,7 @@ export function AccountSection(props: AccountSectionProps): React.ReactElement {
       ) : null}
 
       {account?.loginError ? (
-        <Notice notice={{ tone: 'error', text: `${t('loginError')}：${account.loginError}` }} />
+        <ErrorText>{`${t('loginError')}：${account.loginError}`}</ErrorText>
       ) : null}
     </Card>
   )

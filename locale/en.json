@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "GoofToken account and remote control",
-    "description": "GoofToken panel in the left sidebar: sign in, read allowance and balance, configure gateway models and web search, and manage host-level remote control from the panel."
+    "description": "Adds a GoofToken panel to the left sidebar for account login, quota, models, web search, and host-level remote control."
   }
 }

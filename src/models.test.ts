@@ -4,6 +4,7 @@ import {
   fetchGatewayModels,
   gradeOptionLabel,
   groupModels,
+  isTextModel,
   modelOptionLabel,
   pickDefaultModel,
   type GatewayModel,
@@ -21,7 +22,7 @@ describe('gateway model catalog', () => {
     const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
       data: [
         {
-          id: 'm1', display_name: 'Model One', owned_by: 'vendor', base_model: 'm', grade: 2, grade_suffix: '-standard',
+          id: 'm1', model_type: 'image', display_name: 'Model One', owned_by: 'vendor', base_model: 'm', grade: 2, grade_suffix: '-standard',
           capabilities: { supports_reasoning: true }, modalities: { input: ['text', 'image'] },
         },
         { id: 'legacy' },
@@ -33,10 +34,18 @@ describe('gateway model catalog', () => {
       expect.objectContaining({ headers: expect.objectContaining({ authorization: 'Bearer sk-x' }) }),
     )
     expect(models[0]).toMatchObject({
-      id: 'm1', baseModel: 'm', grade: 2, gradeSuffix: '-standard', displayName: 'Model One',
+      id: 'm1', modelType: 'image', baseModel: 'm', grade: 2, gradeSuffix: '-standard', displayName: 'Model One',
       capabilities: { supports_reasoning: true }, modalities: { input: ['text', 'image'] },
     })
     expect(models[1]).toMatchObject({ id: 'legacy', baseModel: 'legacy', grade: 0, gradeSuffix: '' })
+  })
+
+  it('treats only text and legacy untyped models as text generation models', () => {
+    expect(isTextModel({ modelType: undefined })).toBe(true)
+    expect(isTextModel({ modelType: 'text' })).toBe(true)
+    for (const modelType of ['image', 'video', 'decision', 'embedding'] as const) {
+      expect(isTextModel({ modelType })).toBe(false)
+    }
   })
 
   it('groups by base model and grade', () => {

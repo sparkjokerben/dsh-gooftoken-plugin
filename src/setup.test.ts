@@ -5,6 +5,7 @@ import type { AccountRecord, CredentialStore, Grant, PersistedState } from './cr
 import type { GatewayModel } from './models'
 import {
   applySetup,
+  buildSetupPreview,
   currentModelIds,
   defaultModelSelection,
   GOOFTOKEN_PROVIDER_ROUTES,
@@ -177,6 +178,23 @@ describe('model selection', () => {
     expect(selectionFromIds(MODELS, ['not-in-catalog'], TEST_CONFIG)).toBeNull()
     expect(selectionFromIds(MODELS, [], TEST_CONFIG)).toBeNull()
   })
+
+  it('excludes non-text models from preview, defaults and explicit selections', () => {
+    const catalog: GatewayModel[] = [
+      { id: 'text-standard', modelType: 'text', baseModel: 'text', grade: 2, gradeSuffix: '-standard', displayName: 'Text', vendor: 'vendor' },
+      { id: 'image-standard', modelType: 'image', baseModel: 'image', grade: 2, gradeSuffix: '-standard', displayName: 'Image', vendor: 'vendor' },
+      { id: 'video-standard', modelType: 'video', baseModel: 'video', grade: 2, gradeSuffix: '-standard', displayName: 'Video', vendor: 'vendor' },
+      { id: 'embedding-standard', modelType: 'embedding', baseModel: 'embedding', grade: 2, gradeSuffix: '-standard', displayName: 'Embedding', vendor: 'vendor' },
+      { id: 'decision-standard', modelType: 'decision', baseModel: 'decision', grade: 2, gradeSuffix: '-standard', displayName: 'Decision', vendor: 'vendor' },
+      { id: 'legacy-standard', baseModel: 'legacy', grade: 2, gradeSuffix: '-standard', displayName: 'Legacy', vendor: 'vendor' },
+    ]
+    const preview = buildSetupPreview(catalog, ['image-standard', 'legacy-standard'], TEST_CONFIG)
+    expect(preview.models.map(model => model.id)).toEqual(['text-standard', 'legacy-standard'])
+    expect(preview.models.find(model => model.id === 'text-standard')?.modelType).toBe('text')
+    expect(preview.defaultIds).toEqual(['legacy-standard'])
+    expect(defaultModelSelection(catalog, TEST_CONFIG).ids).toEqual(['text-standard', 'legacy-standard'])
+    expect(selectionFromIds(catalog, ['image-standard'], TEST_CONFIG)).toBeNull()
+  })
 })
 
 describe('applySetup', () => {
@@ -322,6 +340,28 @@ describe('applySetup', () => {
     })
   })
 
+  it('drops non-text models even if an explicit selection includes them', async () => {
+    const harnessed = harness()
+    const models = [
+      ...MODELS,
+      { id: 'image-1', modelType: 'image' as const, baseModel: 'image-1', grade: 2, gradeSuffix: '', displayName: 'Image 1', vendor: '' },
+    ]
+    const report = await applySetup(harnessed.ctx, {
+      ...input,
+      models,
+      selection: {
+        ids: ['deepseek-v4-pro-standard', 'image-1'],
+        defaultModel: 'deepseek-v4-pro-standard',
+        fallback: false,
+      },
+      store: harnessed.store,
+    }, LOG)
+    expect(report.modelCount).toBe(1)
+    const ops = harnessed.mutations.find(entry => entry.ns === 'llm-pi-ai')?.ops as any[]
+    const anthropic = ops.find(op => op.op === 'set' && op.path[1] === 'gooftoken-anthropic')?.value
+    expect(anthropic.models.map((model: any) => model.id)).toEqual(['deepseek-v4-pro-standard'])
+  })
+
   it('keeps the recorded default model when keepDefault is set', async () => {
     const harnessed = harness({ account: { model: 'old-model', providerId: 'gooftoken-chat' } })
     const report = await applySetup(harnessed.ctx, {
@@ -332,6 +372,17 @@ describe('applySetup', () => {
     expect(report.modelsConfigured).toBe(true)
     expect(report.defaultModel).toBeUndefined()
     expect(harnessed.defaultModel.saveSelection).not.toHaveBeenCalled()
+    expect(harnessed.store.saved?.model).toBe('old-model')
+    expect(harnessed.store.saved?.providerId).toBe('gooftoken-chat')
+  })
+
+  it('keeps the previous default record and reports a warning when switching fails', async () => {
+    const harnessed = harness({ account: { model: 'old-model', providerId: 'gooftoken-chat' } })
+    harnessed.defaultModel.saveSelection.mockRejectedValueOnce(new Error('switch failed'))
+    const report = await applySetup(harnessed.ctx, { ...input, store: harnessed.store }, LOG)
+    expect(report.modelsConfigured).toBe(true)
+    expect(report.defaultModel).toBeUndefined()
+    expect(report.notes.some(note => note.includes('默认模型未切换：switch failed'))).toBe(true)
     expect(harnessed.store.saved?.model).toBe('old-model')
     expect(harnessed.store.saved?.providerId).toBe('gooftoken-chat')
   })

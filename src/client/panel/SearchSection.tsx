@@ -9,7 +9,7 @@ export function SearchSection(props: {
   t: (key: PanelKey, values?: Record<string, string | number>) => string
   account?: AccountState
   busy: boolean
-  run: (body: Record<string, unknown>, successText?: string) => Promise<ControlResponse | undefined>
+  run: (body: Record<string, unknown>) => Promise<ControlResponse | undefined>
 }): React.ReactElement {
   const { t, account, busy, run } = props
   const loggedIn = account?.loggedIn === true

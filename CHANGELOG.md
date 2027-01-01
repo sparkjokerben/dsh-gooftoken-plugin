@@ -1,3 +1,17 @@
+## 1.3.0 (2027-01-01)
+
+### 🩹 Fixes
+
+- **dsh-gooftoken-plugin:** 模型目录过滤非文本模型 ([c4f7f19e21](https://github.com/sparkjokerben/gooftoken/commit/c4f7f19e21))
+- **dsh-gooftoken-plugin:** 面板错误警告改用 WebUI 原生展示 ([83713af225](https://github.com/sparkjokerben/gooftoken/commit/83713af225))
+- **dsh-gooftoken-plugin:** 宿主不再返回额外的成功提示文本 ([42c5a9de50](https://github.com/sparkjokerben/gooftoken/commit/42c5a9de50))
+- **dsh-gooftoken-plugin:** 移除面板所有绿色成功报告 ([1317eb8228](https://github.com/sparkjokerben/gooftoken/commit/1317eb8228))
+- **dsh-gooftoken-plugin:** 移除模型配置成功后的绿色提示 ([d9fb2cf2d2](https://github.com/sparkjokerben/gooftoken/commit/d9fb2cf2d2))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.2.16 (2027-01-01)
 
 This was a version bump only for dsh-gooftoken-plugin to align it with other projects, there were no code changes.

@@ -4,7 +4,6 @@ import { createRequire } from 'node:module'
 import type { Context } from '@deepseek-ai/cordis'
 
 import { fetchUserInfo } from './account.js'
-import { GOOFTOKEN_SEARCH_MODEL, GOOFTOKEN_SEARCH_PROVIDER } from './constants.js'
 import { autoShareTarget, type AutoShareSession } from './auto-share.js'
 import { createAutoShareCoordinator, type AutoShareCoordinator } from './auto-share-coordinator.js'
 import type {
@@ -30,9 +29,9 @@ import { createE2eeBridge, type E2eeBridge } from './e2ee-bridge.js'
 import { loadGrantState, type GrantState } from './grant-state.js'
 import { createOidcClient, type OidcClient, type OidcError, type OidcLogin } from './oidc.js'
 import { shouldOpenHostBrowser } from './login-ui.js'
-import { fetchGatewayModels } from './models.js'
+import { fetchGatewayModels, isTextModel } from './models.js'
 import { provisionAccount, ProvisionError } from './provision.js'
-import { applySetup, currentModelIds, defaultModelSelection, selectionFromIds, SetupError, type ModelSelection, type SetupReport, type SetupTargets } from './setup.js'
+import { applySetup, buildSetupPreview, currentModelIds, selectionFromIds, SetupError, type ModelSelection, type SetupTargets } from './setup.js'
 import { registerSessionHeaders } from './session-headers.js'
 import { registerPromptGate } from './prompt-gate.js'
 import { createNotifyBridge, type NotifyBridge } from './notify-bridge.js'
@@ -75,8 +74,8 @@ interface HostContextLike {
   ): () => unknown
 }
 
-function success(text: string): RemoteCommandResult {
-  return { kind: 'success', text }
+function success(warnings: string[] = []): RemoteCommandResult {
+  return warnings.length > 0 ? { kind: 'success', text: '', warnings } : { kind: 'success', text: '' }
 }
 
 function failure(text: string): RemoteCommandResult {
@@ -96,20 +95,8 @@ function openExternalUrl(url: string): void {
     child.on('error', () => undefined)
     child.unref()
   } catch {
-    // 无桌面环境时忽略，授权 URL 仍会显示在命令结果里。
+    // 无桌面环境时忽略。
   }
-}
-
-function loginInstruction(login: OidcLogin, hasWebUi: boolean): string {
-  const lines = [
-    '需要登录 GoofToken。',
-    `打开授权页：${login.authorizationUrl}`,
-    `确认代码：${login.userCode}`,
-    hasWebUi
-      ? '在浏览器中确认后，这里会自动继续。'
-      : '在任意设备的浏览器打开链接并确认代码，完成后会自动继续。',
-  ]
-  return lines.join('\n')
 }
 
 function loginFailureMessage(code: string, raw: string): string {
@@ -574,24 +561,6 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
   }
 
 
-  function setupReportText(report: SetupReport): string {
-    const lines: string[] = []
-    if (!report.targets.models) lines.push('模型：本次未配置。')
-    else if (report.modelsConfigured) {
-      const providers = report.providerIds.join('、')
-      lines.push(`已配置 GoofToken 模型：${report.modelCount} 个模型，写入 provider ${providers}。`)
-    } else lines.push('模型：配置失败（见下方注意）。')
-    if (!report.targets.search) lines.push('网页搜索：本次未配置。')
-    else if (report.searchConfigured) lines.push(`网页搜索：已配置（${GOOFTOKEN_SEARCH_MODEL}，provider ${GOOFTOKEN_SEARCH_PROVIDER}）。`)
-    else lines.push('网页搜索：配置失败（见下方注意）。')
-    if (report.modelsConfigured) {
-      lines.push(report.defaultModel ? `默认模型：${report.defaultModel}` : '默认模型：保持原选择。')
-    }
-    if (report.modelsConfigured && report.fallback) lines.push('提示：没有可用的 Web UI，已按标准档位导入；可在「若智词元」面板重新选择。')
-    for (const note of report.notes) lines.push(`注意：${note}`)
-    return lines.join('\n')
-  }
-
   async function provisionWithRetry(grant: Grant): Promise<Awaited<ReturnType<typeof provisionAccount>>> {
     try {
       return await provisionAccount(grant)
@@ -639,7 +608,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     } catch (error) {
       log.debug(`读取 GoofToken 账号信息失败：${messageOf(error)}`)
     }
-    const models = await fetchGatewayModels(provisioned.gatewayBaseUrl, provisioned.apiKey.value)
+    const models = (await fetchGatewayModels(provisioned.gatewayBaseUrl, provisioned.apiKey.value)).filter(isTextModel)
     if (models.length === 0) throw new SetupError('SETUP_NO_MODELS', 'GoofToken 模型目录为空，未写入配置。')
     return {
       gatewayBaseUrl: provisioned.gatewayBaseUrl,
@@ -664,7 +633,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     const key = apiKey.trim()
     if (!key) throw new SetupError('SETUP_UNAVAILABLE', 'API Key 不能为空。')
     if (!/^[\x21-\x7E]+$/.test(key)) throw new SetupError('SETUP_UNAVAILABLE', 'API Key 只能包含可打印 ASCII 字符。')
-    const models = await fetchGatewayModels(resolved.gatewayFallback, key)
+    const models = (await fetchGatewayModels(resolved.gatewayFallback, key)).filter(isTextModel)
     if (models.length === 0) throw new SetupError('SETUP_NO_MODELS', 'GoofToken 模型目录为空，未写入配置。')
     return { gatewayBaseUrl: resolved.gatewayFallback, key, account: { keySource: 'manual' }, models }
   }
@@ -685,29 +654,20 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       store,
       keepDefault,
     }, log)
-    return success(setupReportText(report))
+    const warnings: string[] = []
+    if (report.modelsConfigured && report.fallback) {
+      warnings.push('提示：没有可用的 Web UI，已按标准档位导入；可在「若智词元」面板重新选择。')
+    }
+    for (const note of report.notes) warnings.push(`注意：${note}`)
+    return success(warnings)
   }
 
   async function setupPreview(apiKey?: string): Promise<SetupPreviewResult> {
     try {
       const catalog = apiKey === undefined ? await loadAutoCatalog() : await loadManualCatalog(apiKey)
-      const available = new Set(catalog.models.map(model => model.id))
-      const configured = currentModelIds(ctx).filter(id => available.has(id))
-      const current = configured.length > 0 ? selectionFromIds(catalog.models, configured, resolved) : null
-      const fallback = defaultModelSelection(catalog.models, resolved)
       return {
         kind: 'success',
-        preview: {
-          models: catalog.models.map(model => ({
-            id: model.id,
-            baseModel: model.baseModel,
-            grade: model.grade,
-            gradeSuffix: model.gradeSuffix,
-            displayName: model.displayName,
-            vendor: model.vendor,
-          })),
-          defaultIds: current?.ids ?? fallback.ids,
-        },
+        preview: buildSetupPreview(catalog.models, currentModelIds(ctx), resolved),
       }
     } catch (error) {
       return { kind: 'error', text: setupFailureText(error, apiKey !== undefined) }
@@ -829,7 +789,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       const result = await sessionBridge.toggle(sessionId, false)
       if (result.ok) autoShareCoordinator?.noteManualToggle(sessionId, false)
       await syncTunnel()
-      return result.ok ? success('已关闭当前会话的远控。') : failure(`关闭会话远控失败：${result.error ?? 'unknown error'}`)
+      return result.ok ? success() : failure(`关闭会话远控失败：${result.error ?? 'unknown error'}`)
     }
     if (!hostPrefs.remoteEnabled) {
       return failure('宿主远控已关闭，请先在「若智词元」面板打开远控总开关。')
@@ -843,8 +803,8 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       return failure('网络异常，暂时无法确认登录状态，请稍后重试。')
     }
     if (lookup.kind === 'invalid') {
-      const login = await startLogin({ kind: 'session', sessionId })
-      return success(loginInstruction(login, hasWebUi))
+      await startLogin({ kind: 'session', sessionId })
+      return success()
     }
     const result = await sessionBridge.toggle(sessionId, true)
     if (archivedSessionIds().has(sessionId)) {
@@ -866,7 +826,7 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
     autoShareCoordinator?.noteManualToggle(sessionId, true)
     await syncTunnel()
-    return success('已开启会话远控。手机端首次连接会在宿主 WebUI 弹出配对确认，核对安全码后允许即可。')
+    return success()
   }
 
   async function accountState(): Promise<Record<string, unknown>> {
@@ -1059,23 +1019,21 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
     }
     if (!next.remoteEnabled || !next.autoShare) autoShareCoordinator?.pause()
     else if (remoteChanged || autoShareChanged) autoShareCoordinator?.reconcile()
-    if (!remoteChanged) return success('已更新宿主远控设置。')
-    return success(next.remoteEnabled ? '已开启宿主远控，隧道正在重连。' : '已关闭宿主远控，隧道已断开。')
+    return success()
   }
 
   async function loginCommand(): Promise<RemoteCommandResult> {
-    if (pendingLogin) return success(loginInstruction(pendingLogin, hasWebUi))
-    const login = await startLogin(null)
-    return success(hasWebUi ? '' : loginInstruction(login, hasWebUi))
+    if (!pendingLogin) await startLogin(null)
+    return success()
   }
 
   async function cancelLoginCommand(): Promise<RemoteCommandResult> {
-    if (!pendingLogin) return success('当前没有等待确认的登录。')
+    if (!pendingLogin) return success()
     pendingLogin.cancel('panel')
     pendingLogin = null
     pendingAction = null
     loginError = null
-    return success('已取消登录。')
+    return success()
   }
 
   async function logoutCommand(): Promise<RemoteCommandResult> {
@@ -1100,22 +1058,22 @@ export function apply(ctx: Context, config: Config = DEFAULT_CONFIG): void {
       log.warn(`退出登录后保存宿主设置失败: ${messageOf(err)}`)
     }
     loggingOut = false
-    return success('已退出登录并清理本机远控凭据。')
+    return success()
   }
 
   async function renameHost(value?: string): Promise<RemoteCommandResult> {
-    if (value === undefined) return success(`当前宿主标题：「${await displayName()}」`)
+    if (value === undefined) return success()
     const text = value.trim().replace(/\s+/g, ' ')
     if (!text) return failure('标题不能为空。')
     if ([...text].length > 32) return failure('标题最多 32 个字符。')
     if (text.toLowerCase() === 'reset') {
       await store.saveNodeName(undefined)
       requestSync()
-      return success(`已恢复默认宿主标题「${resolved.nodeName}」。`)
+      return success()
     }
     await store.saveNodeName(text)
     requestSync()
-    return success(`已更新宿主标题为「${text}」，手机端列表会立即同步。`)
+    return success()
   }
 
   const controller: GoofTokenController = {

@@ -79,7 +79,7 @@ export default defineConfig([
     clean: false,
     dts: true,
     outputOptions: { comments: false },
-    deps: { neverBundle: ['react', 'react/jsx-runtime'] },
+    deps: { neverBundle: ['react', 'react/jsx-runtime', 'react-dom'] },
     outExtensions: () => ({ js: '.cjs' }),
     hooks: { 'build:prepare': cleanLib },
     onSuccess: finalizeClient,

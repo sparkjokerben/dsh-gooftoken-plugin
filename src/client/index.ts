@@ -258,7 +258,7 @@ const OVERLAY_BODY: React.CSSProperties = {
 }
 const OVERLAY_ERROR: React.CSSProperties = {
   ...OVERLAY_BODY,
-  color: 'var(--dsw-alias-state-error-primary, #c0392b)',
+  color: 'var(--dsw-alias-state-error-primary)',
 }
 const OVERLAY_ACTIONS: React.CSSProperties = {
   display: 'flex',
@@ -388,7 +388,7 @@ function PairingPrompt(): React.ReactElement | null {
           {
             type: 'button',
             disabled: busy,
-            style: { ...OVERLAY_BUTTON, color: 'var(--dsw-alias-state-error-primary, #c0392b)' },
+            style: { ...OVERLAY_BUTTON, color: 'var(--dsw-alias-state-error-primary)' },
             onClick: () => decide(false),
           },
           '拒绝',

@@ -1,4 +1,5 @@
 import type { HostPrefs } from './credentials.js'
+import type { GatewayModel } from './models.js'
 import type { SetupTargets } from './setup.js'
 import type { TunnelStatus } from './tunnel.js'
 import type { GatewayUsage } from './usage.js'
@@ -6,10 +7,12 @@ import type { GatewayUsage } from './usage.js'
 export interface RemoteCommandResult {
   kind: 'success' | 'error'
   text: string
+  warnings?: string[]
 }
 
 export interface SetupPreviewModel {
   id: string
+  modelType?: GatewayModel['modelType']
   baseModel: string
   grade: number
   gradeSuffix: string

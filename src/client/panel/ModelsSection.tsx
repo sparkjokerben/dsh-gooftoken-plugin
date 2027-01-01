@@ -1,16 +1,16 @@
 import * as React from 'react'
 
-import { gradeOptionLabel, groupModels, type GatewayModel } from '../../models.js'
+import { gradeOptionLabel, groupModels, isTextModel, type GatewayModel } from '../../models.js'
 import { errorText, postAction, type AccountState, type ControlResponse } from '../control.js'
 import { format, type PanelKey } from './locales.js'
 import {
   Button,
   Card,
   EmptyLine,
+  ErrorText,
   Field,
   Hint,
   MetaGrid,
-  Notice,
   Pill,
   Row,
   inputStyle,
@@ -22,7 +22,7 @@ export interface ModelsSectionProps {
   t: (key: PanelKey, values?: Record<string, string | number>) => string
   account?: AccountState
   busy: boolean
-  run: (body: Record<string, unknown>, successText?: string) => Promise<ControlResponse | undefined>
+  run: (body: Record<string, unknown>) => Promise<ControlResponse | undefined>
 }
 
 const chip: React.CSSProperties = {
@@ -49,7 +49,6 @@ export function ModelsSection(props: ModelsSectionProps): React.ReactElement {
   const [manualApplied, setManualApplied] = React.useState(false)
   const [keepDefault, setKeepDefault] = React.useState(true)
   const [expanded, setExpanded] = React.useState(false)
-  const [justSaved, setJustSaved] = React.useState(false)
 
   const key = manualApplied ? manualKey.trim() : ''
   const groups = React.useMemo(() => (catalog ? groupModels(catalog) : []), [catalog])
@@ -72,14 +71,11 @@ export function ModelsSection(props: ModelsSectionProps): React.ReactElement {
         action: 'account.setup.preview',
         ...(apiKey ? { apiKey } : {}),
       })
-      const models = (response.data?.models ?? []).filter(
-        (m) => m.modelType === undefined || m.modelType === 'text',
-      )
+      const models = (response.data?.models ?? []).filter(isTextModel)
       const defaults = response.data?.defaultIds ?? []
       setCatalog(models)
       setSelected(new Set(defaults.filter((id) => models.some((model) => model.id === id))))
       setExpanded(true)
-      setJustSaved(false)
       if (apiKey) {
         setManualApplied(true)
         setManualKey(apiKey)
@@ -128,7 +124,6 @@ export function ModelsSection(props: ModelsSectionProps): React.ReactElement {
     if (!response) return
     setExpanded(false)
     setManualOpen(false)
-    setJustSaved(true)
   }
 
   const configured = account?.configured === true
@@ -163,8 +158,6 @@ export function ModelsSection(props: ModelsSectionProps): React.ReactElement {
           ],
         ]}
       />
-      {justSaved ? <Pill tone="ok">{t('saved')}</Pill> : null}
-
       {expanded && !loggedIn ? (
         <EmptyLine>
           {t('loginHint')}{' '}
@@ -215,7 +208,7 @@ export function ModelsSection(props: ModelsSectionProps): React.ReactElement {
         </Row>
       ) : null}
 
-      {error ? <Notice notice={{ tone: 'error', text: `${t('loadModelsFailed')}：${error}` }} /> : null}
+      {error ? <ErrorText>{`${t('loadModelsFailed')}：${error}`}</ErrorText> : null}
 
       {available && expanded ? (
         <div

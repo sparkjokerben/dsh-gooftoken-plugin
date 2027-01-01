@@ -101,7 +101,7 @@ export function RemoteSection(props: {
   pending: E2eeClient[]
   clients: E2eeClient[]
   busy: boolean
-  run: (body: Record<string, unknown>, successText?: string) => Promise<ControlResponse | undefined>
+  run: (body: Record<string, unknown>) => Promise<ControlResponse | undefined>
 }): React.ReactElement {
   const { t, panel, pending, clients, busy, run } = props
   const prefs = panel?.prefs
@@ -114,7 +114,7 @@ export function RemoteSection(props: {
   }, [panel?.hostName, editingName])
 
   const setPref = (key: PrefKey, value: boolean): void => {
-    void run({ action: 'host.prefs', prefs: { [key]: value } }, t('prefsSaved'))
+    void run({ action: 'host.prefs', prefs: { [key]: value } })
   }
 
   const sessions = panel?.sessions ?? []
@@ -174,8 +174,8 @@ export function RemoteSection(props: {
               variant="primary"
               disabled={busy || !hostName.trim() || hostName.trim() === panel?.hostName}
               onClick={() => {
-                void run({ action: 'host.name', title: hostName.trim() }, t('hostNameSaved')).then(() => {
-                  setEditingName(false)
+                void run({ action: 'host.name', title: hostName.trim() }).then((response) => {
+                  if (response) setEditingName(false)
                 })
               }}
             >
@@ -184,8 +184,8 @@ export function RemoteSection(props: {
             <Button
               disabled={busy}
               onClick={() => {
-                void run({ action: 'host.name', title: 'reset' }, t('hostNameSaved')).then(() => {
-                  setEditingName(false)
+                void run({ action: 'host.name', title: 'reset' }).then((response) => {
+                  if (response) setEditingName(false)
                 })
               }}
             >
@@ -219,10 +219,7 @@ export function RemoteSection(props: {
             disabled={!remoteEnabled && !session.shared}
             busy={busy}
             onToggle={(target) => {
-              void run(
-                { action: 'session.toggle', sessionId: target.id, enabled: !target.shared },
-                target.shared ? t('sessionOff') : t('sessionOn'),
-              )
+              void run({ action: 'session.toggle', sessionId: target.id, enabled: !target.shared })
             }}
           />
         ))}
@@ -263,14 +260,14 @@ export function RemoteSection(props: {
               <Button
                 variant="primary"
                 disabled={busy}
-                onClick={() => void run({ action: 'e2ee.approve', safetyNumber: entry.safetyNumber }, t('clientApproved'))}
+                onClick={() => void run({ action: 'e2ee.approve', safetyNumber: entry.safetyNumber })}
               >
                 {t('approve')}
               </Button>
               <Button
                 variant="danger"
                 disabled={busy}
-                onClick={() => void run({ action: 'e2ee.reject', safetyNumber: entry.safetyNumber }, t('clientRejected'))}
+                onClick={() => void run({ action: 'e2ee.reject', safetyNumber: entry.safetyNumber })}
               >
                 {t('reject')}
               </Button>
@@ -308,7 +305,7 @@ export function RemoteSection(props: {
               <ConfirmButton
                 confirmLabel={t('resetClient')}
                 disabled={busy || !entry.clientId}
-                onConfirm={() => void run({ action: 'e2ee.reset', value: entry.clientId }, t('clientReset'))}
+                onConfirm={() => void run({ action: 'e2ee.reset', value: entry.clientId })}
               >
                 {t('resetClient')}
               </ConfirmButton>

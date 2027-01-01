@@ -2,7 +2,7 @@ import * as React from 'react'
 
 import { errorText, postAction, type AccountState, type GatewayUsage } from '../control.js'
 import { expiryText, resetIn, usedPercent, type Translate } from './quota-format.js'
-import { Button, Card, EmptyLine, Hint, Notice, Progress, Row, palette, radius } from './ui.js'
+import { Button, Card, EmptyLine, ErrorText, Hint, Progress, Row, palette, radius } from './ui.js'
 
 function cny(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) return '—'
@@ -166,7 +166,7 @@ export function UsageSection(props: {
       }
     >
       {!loggedIn ? <EmptyLine>{t('quotaLocked')}</EmptyLine> : null}
-      {loggedIn && error ? <Notice notice={{ tone: 'error', text: `${t('quotaFailed')}：${error}` }} /> : null}
+      {loggedIn && error ? <ErrorText>{`${t('quotaFailed')}：${error}`}</ErrorText> : null}
       {usage?.tier ? <SubscriptionBlock t={t} usage={usage} now={now} /> : null}
 
       {hasBalance ? (

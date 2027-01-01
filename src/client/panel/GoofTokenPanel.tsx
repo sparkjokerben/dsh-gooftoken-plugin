@@ -5,7 +5,6 @@ import {
   onControlChanged,
   postAction,
   requestStatus,
-  resultText,
   type ControlResponse,
   type ControlStatusData,
 } from '../control.js'
@@ -15,7 +14,7 @@ import { UsageSection } from './UsageSection.js'
 import { RemoteSection } from './RemoteSection.js'
 import { SearchSection } from './SearchSection.js'
 import { format, zh, type PanelKey } from './locales.js'
-import { Button, Notice, type NoticeState, palette } from './ui.js'
+import { Button, ErrorText, Toast, palette } from './ui.js'
 
 export interface GoofTokenPanelProps {
   t?: (key: string) => string
@@ -51,7 +50,7 @@ export function GoofTokenPanel(props: GoofTokenPanelProps): React.ReactElement {
   const [loading, setLoading] = React.useState(true)
   const [loadError, setLoadError] = React.useState('')
   const [busy, setBusy] = React.useState(false)
-  const [notice, setNotice] = React.useState<NoticeState | null>(null)
+  const [actionToast, setActionToast] = React.useState<{ seq: number; text: string } | null>(null)
 
   const refresh = React.useCallback(async (silent = true): Promise<void> => {
     if (!silent) setLoading(true)
@@ -90,16 +89,28 @@ export function GoofTokenPanel(props: GoofTokenPanelProps): React.ReactElement {
   }, [refresh])
 
   const run = React.useCallback(
-    async (body: Record<string, unknown>, successText?: string): Promise<ControlResponse | undefined> => {
+    async (body: Record<string, unknown>): Promise<ControlResponse | undefined> => {
       setBusy(true)
       try {
         const response = await postAction(body)
-        const text = resultText(response, successText ?? '')
-        if (text) setNotice({ tone: 'success', text })
+        const warnings = (response.data?.warnings ?? []).filter(
+          (warning): warning is string => typeof warning === 'string' && warning.trim().length > 0,
+        )
+        if (warnings.length > 0) {
+          setActionToast((previous) => ({
+            seq: (previous?.seq ?? 0) + 1,
+            text: warnings.join('\n'),
+          }))
+        } else {
+          setActionToast(null)
+        }
         await refresh()
         return response
       } catch (err) {
-        setNotice({ tone: 'error', text: `${translate('actionFailed')}：${errorText(err)}` })
+        setActionToast((previous) => ({
+          seq: (previous?.seq ?? 0) + 1,
+          text: `${translate('actionFailed')}：${errorText(err)}`,
+        }))
         return undefined
       } finally {
         setBusy(false)
@@ -149,10 +160,8 @@ export function GoofTokenPanel(props: GoofTokenPanelProps): React.ReactElement {
           </Button>
         </header>
 
-        {notice ? <Notice notice={notice} onDismiss={() => setNotice(null)} /> : null}
-        {loadError ? (
-          <Notice notice={{ tone: 'error', text: `${translate('loadFailed')}：${loadError}` }} />
-        ) : null}
+        {actionToast ? <Toast key={actionToast.seq} text={actionToast.text} holdMs={6000} onDone={() => setActionToast(null)} /> : null}
+        {loadError ? <ErrorText>{`${translate('loadFailed')}：${loadError}`}</ErrorText> : null}
 
         <AccountSection t={translate} account={account} busy={busy} run={run} />
         <UsageSection t={translate} account={account} />

@@ -78,6 +78,7 @@ function assertReactExternal() {
     return
   }
   check(/require\(['"]react['"]\)/.test(artifact), 'client 产物保留对 react 的外部引用')
+  check(/require\(['"]react-dom['"]\)/.test(artifact), 'client 产物保留对 react-dom 的外部引用')
   const inlined = [
     'react.development',
     'react.production',
