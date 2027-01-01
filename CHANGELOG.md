@@ -1,3 +1,7 @@
+## 1.2.16 (2027-01-01)
+
+This was a version bump only for dsh-gooftoken-plugin to align it with other projects, there were no code changes.
+
 ## 1.2.15 (2027-01-01)
 
 ### 🩹 Fixes
@@ -186,7 +190,7 @@ This was a version bump only for dsh-gooftoken-plugin to align it with other pro
 
 ### 🚀 Features
 
-- **dsh-plugin:** 官方部署地址切换为 gooftoken.cloud ([dd4e961dc](https://github.com/sparkjokerben/gooftoken/commit/dd4e961dc))
+- **dsh-plugin:** 官方部署地址切换为 gooftoken.com ([dd4e961dc](https://github.com/sparkjokerben/gooftoken/commit/dd4e961dc))
 - **lint:** 用 @nx/eslint 接管并铺到全部 TS 项目 ([93dadaf54](https://github.com/sparkjokerben/gooftoken/commit/93dadaf54))
 - **ts:** 用 @nx/vitest 推断 test 目标 ([f901f2998](https://github.com/sparkjokerben/gooftoken/commit/f901f2998))
 - **ts:** 用 @nx/js/typescript 推断 typecheck 目标 ([e1e6ef589](https://github.com/sparkjokerben/gooftoken/commit/e1e6ef589))

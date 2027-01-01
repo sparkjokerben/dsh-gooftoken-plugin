@@ -7,7 +7,7 @@ export {
   GOOFTOKEN_SEARCH_PROVIDER,
 } from '../../gooftoken-harness-core/src/constants.js'
 
-export const GOOFTOKEN_RELAY = 'wss://mp.goof.com.cn'
+export const GOOFTOKEN_RELAY = 'wss://mp.gooftoken.com'
 export const GOOFTOKEN_OIDC_CLIENT_ID = clientIdForHarness('dsh')
 export const GOOFTOKEN_LEGACY_PROVIDER_ID = 'gooftoken'
 export const GOOFTOKEN_CREDENTIAL_REF = 'GOOFTOKEN_API_KEY'

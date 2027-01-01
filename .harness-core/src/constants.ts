@@ -1,6 +1,6 @@
 
-export const GOOFTOKEN_ISSUER = 'https://www.gooftoken.cloud'
-export const GOOFTOKEN_GATEWAY = 'https://code.gooftoken.cloud'
+export const GOOFTOKEN_ISSUER = 'https://www.gooftoken.com'
+export const GOOFTOKEN_GATEWAY = 'https://code.gooftoken.com'
 export const GOOFTOKEN_SEARCH_MODEL = 'gt-search'
 export const GOOFTOKEN_SEARCH_PROVIDER = 'deepseek-official'
 export const GOOFTOKEN_API_KEY_NAME = 'dsh-gooftoken-plugin'

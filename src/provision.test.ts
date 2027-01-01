@@ -4,14 +4,14 @@ import type { Grant } from './credentials'
 import { provisionAccount, ProvisionError } from './provision'
 
 const GRANT: Grant = {
-  issuer: 'https://www.gooftoken.cloud',
-  relay: 'wss://mp.goof.com.cn',
+  issuer: 'https://www.gooftoken.com',
+  relay: 'wss://mp.gooftoken.com',
   clientId: 'dsh-gooftoken-plugin',
   nodeId: 'node-1',
   accessToken: 'at_1',
   refreshToken: 'ort_1',
   expiresAt: Date.now() + 3_600_000,
-  domain: 'www.gooftoken.cloud',
+  domain: 'www.gooftoken.com',
 }
 
 function response(body: unknown, status = 200): typeof fetch {
@@ -26,8 +26,8 @@ const OK_BODY = {
   message: 'success',
   data: {
     account: { user_id: 7, email: 'u@example.com', name: 'User', tier_code: 'pro', tier_name: 'Pro' },
-    gateway: { base_url: 'https://code.gooftoken.cloud', models_path: '/v1/models' },
-    search: { provider: 'deepseek-official', base_url: 'https://code.gooftoken.cloud/v1' },
+    gateway: { base_url: 'https://code.gooftoken.com', models_path: '/v1/models' },
+    search: { provider: 'deepseek-official', base_url: 'https://code.gooftoken.com/v1' },
     api_key: { id: 12, name: 'dsh-gooftoken-plugin', value: 'sk-test', reused: true },
   },
 }
@@ -37,13 +37,13 @@ describe('provisionAccount', () => {
     const fetchImpl = response(OK_BODY)
     const result = await provisionAccount(GRANT, { fetch: fetchImpl })
     expect(fetchImpl).toHaveBeenCalledWith(
-      'https://www.gooftoken.cloud/api/v1/dsh/account/provision',
+      'https://www.gooftoken.com/api/v1/dsh/account/provision',
       expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ authorization: 'Bearer at_1' }) }),
     )
     expect(result.account.userId).toBe(7)
     expect(result.account.tierCode).toBe('pro')
-    expect(result.gatewayBaseUrl).toBe('https://code.gooftoken.cloud')
-    expect(result.searchBaseUrl).toBe('https://code.gooftoken.cloud/v1')
+    expect(result.gatewayBaseUrl).toBe('https://code.gooftoken.com')
+    expect(result.searchBaseUrl).toBe('https://code.gooftoken.com/v1')
     expect(result.apiKey).toEqual({ id: 12, name: 'dsh-gooftoken-plugin', value: 'sk-test', reused: true })
   })
 

@@ -21,10 +21,10 @@ function codeOf(fn: () => unknown): string | undefined {
 describe('resolveConfig', () => {
   it('uses the official deployment by default', () => {
     const resolved = resolveConfig(Config({}))
-    expect(resolved.issuerUrl).toBe('https://www.gooftoken.cloud')
-    expect(resolved.relayUrl).toBe('wss://mp.goof.com.cn')
+    expect(resolved.issuerUrl).toBe('https://www.gooftoken.com')
+    expect(resolved.relayUrl).toBe('wss://mp.gooftoken.com')
     expect(resolved.clientId).toBe('dsh-gooftoken-plugin')
-    expect(resolved.gatewayFallback).toBe('https://code.gooftoken.cloud')
+    expect(resolved.gatewayFallback).toBe('https://code.gooftoken.com')
   })
 
   it('exposes loopback address overrides for local integration', () => {

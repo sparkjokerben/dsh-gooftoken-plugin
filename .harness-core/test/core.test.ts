@@ -91,7 +91,7 @@ describe('gateway parsers', () => {
   it('reports malformed provisioning responses explicitly', async () => {
     const fake = createFakeFetch({ provision: { code: 0, data: {} } })
     await expect(provisionAccount({
-      issuer: 'https://www.gooftoken.cloud', clientId: 'dsh-gooftoken-plugin', accessToken: 'at-1', refreshToken: 'rt-1', expiresAt: Date.now() + 1000,
+      issuer: 'https://www.gooftoken.com', clientId: 'dsh-gooftoken-plugin', accessToken: 'at-1', refreshToken: 'rt-1', expiresAt: Date.now() + 1000,
     }, { fetch: fake.fetch })).rejects.toMatchObject({ code: 'PROVISION_MALFORMED' })
   })
 
@@ -106,7 +106,7 @@ describe('gateway parsers', () => {
   it('provisions account and key', async () => {
     const fake = createFakeFetch({})
     const result = await provisionAccount({
-      issuer: 'https://www.gooftoken.cloud', clientId: 'dsh-gooftoken-plugin', accessToken: 'at-1', refreshToken: 'rt-1', expiresAt: Date.now() + 1000,
+      issuer: 'https://www.gooftoken.com', clientId: 'dsh-gooftoken-plugin', accessToken: 'at-1', refreshToken: 'rt-1', expiresAt: Date.now() + 1000,
     }, { fetch: fake.fetch })
     expect(result.apiKey.value).toBe('sk-test')
     expect(result.gatewayBaseUrl).toBe('https://gateway.test')

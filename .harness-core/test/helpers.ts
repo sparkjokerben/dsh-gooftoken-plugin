@@ -37,8 +37,8 @@ export function createFakeFetch(endpoints: FakeEndpoints): { fetch: typeof fetch
       return jsonResponse(endpoints.device ?? {
         device_code: 'device-1',
         user_code: 'ABCD-EFGH',
-        verification_uri: 'https://www.gooftoken.cloud/oidc/device',
-        verification_uri_complete: 'https://www.gooftoken.cloud/oidc/device?user_code=ABCD-EFGH',
+        verification_uri: 'https://www.gooftoken.com/oidc/device',
+        verification_uri_complete: 'https://www.gooftoken.com/oidc/device?user_code=ABCD-EFGH',
         expires_in: 600,
         interval: 1,
       })

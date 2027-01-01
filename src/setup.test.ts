@@ -207,7 +207,7 @@ describe('applySetup', () => {
   }
 
   const input = {
-    gatewayBaseUrl: 'https://code.gooftoken.cloud',
+    gatewayBaseUrl: 'https://code.gooftoken.com',
     key: 'sk-test',
     models: MODELS,
     targets: { models: true, search: true },
@@ -220,7 +220,7 @@ describe('applySetup', () => {
   }
 
   const searchOps = [
-    { op: 'set', path: ['baseURL'], value: 'https://code.gooftoken.cloud/v1' },
+    { op: 'set', path: ['baseURL'], value: 'https://code.gooftoken.com/v1' },
     { op: 'set', path: ['apiKeyEnv'], value: 'GOOFTOKEN_API_KEY' },
     { op: 'set', path: ['model'], value: 'gt-search' },
   ]
@@ -242,7 +242,7 @@ describe('applySetup', () => {
     expect(anthropic).toMatchObject({
       displayName: 'GoofToken Anthropic',
       api: 'anthropic-messages',
-      baseURL: 'https://code.gooftoken.cloud',
+      baseURL: 'https://code.gooftoken.com',
       apiKeyEnv: 'GOOFTOKEN_API_KEY',
     })
     expect(anthropic.models.map((model: any) => model.id)).toEqual(['deepseek-v4-pro-standard', 'claude-sonnet-standard'])
