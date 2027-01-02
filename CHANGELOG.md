@@ -1,3 +1,13 @@
+## 1.3.1 (2027-01-02)
+
+### 🩹 Fixes
+
+- **dsh:** 放宽 schemastery 依赖以兼容 DSH 0.4.1-alpha.2 ([f36dbe7e9c](https://github.com/sparkjokerben/gooftoken/commit/f36dbe7e9c))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 1.3.0 (2027-01-01)
 
 ### 🩹 Fixes
